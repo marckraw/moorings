@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d7a8c"/>
+      <stop offset="1" stop-color="#0b3545"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+    <!-- the sails -->
+    <path d="M530 236 C660 340 730 470 742 610 L530 610 Z" fill="#ffffff"/>
+    <path d="M490 316 C420 410 360 510 330 610 L490 610 Z" fill="#cfe6ea"/>
+    <!-- the hull -->
+    <path d="M286 650 L770 650 C750 740 706 830 640 830 L410 830 C344 830 304 740 286 650 Z" fill="#ff7a4d"/>
+    <!-- the water -->
+    <path d="M100 752 C170 716 240 716 306 752 C372 788 444 788 512 752 C580 716 652 716 718 752 C784 788 854 788 924 752 L924 924 L100 924 Z" fill="#0a2b38"/>
+    <path d="M100 832 C170 796 240 796 306 832 C372 868 444 868 512 832 C580 796 652 796 718 832 C784 868 854 868 924 832 L924 924 L100 924 Z" fill="#071f29"/>
+  </g>
+</svg>

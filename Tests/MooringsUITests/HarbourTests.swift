@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MooringsCore
+import Security
 import SwiftUI
 import Synchronization
 import Testing
@@ -11,8 +12,8 @@ import Testing
 final class PretendMac: Sendable {
   struct State {
     var registry = Registry()
-    var routerRuns = true
-    var routerFails = false
+    var router = Router.State.running
+    var isRefused = false
     var routerIsOld = false
     var installs = 0
     /// The ports that answer.
@@ -27,22 +28,19 @@ final class PretendMac: Sendable {
 
   init(
     _ tools: [Tool] = [], answering: Set<Int> = [], kept: Set<String> = [], found: [Found] = [],
-    routerRuns: Bool = true
+    router: Router.State = .running
   ) {
     state.withLock {
       $0.registry = Registry(tools: tools)
       $0.answering = answering
       $0.kept = kept
       $0.found = found
-      $0.routerRuns = routerRuns
+      $0.router = router
     }
   }
 
   private func change(_ edit: (inout State) throws -> Void) throws {
-    try state.withLock {
-      if $0.routerFails { throw RouterError.missing(program: "caddy") }
-      try edit(&$0)
-    }
+    try state.withLock { try edit(&$0) }
   }
 
   var system: HarbourSystem {
@@ -71,11 +69,12 @@ final class PretendMac: Sendable {
           $0.answering.remove(tool.port)
         }
       },
-      routerIsInstalled: { self.state.withLock { $0.routerRuns } },
+      router: { self.state.withLock { $0.router } },
       routerIsCurrent: { self.state.withLock { !$0.routerIsOld } },
       installRouter: {
-        self.state.withLock {
-          $0.routerRuns = true
+        try self.change {
+          if $0.isRefused { throw RouterError.notTrusted(errSecUserCanceled) }
+          $0.router = .running
           $0.routerIsOld = false
           $0.installs += 1
         }
@@ -90,11 +89,11 @@ let command = Start.command("pnpm dev", folder: "/tools/web", atLogin: false)
     let api = try Tool(name: "api", port: 1)
     let web = try Tool(name: "web", port: 2)
     let harbour = Harbour(system: PretendMac([api, web], answering: [2]).system)
-    #expect(harbour.routerRuns == nil)
+    #expect(harbour.router == nil)
     await harbour.refresh()
     #expect(harbour.tools == [api, web])
     #expect(harbour.condition(of: api) == .off && harbour.condition(of: web) == .running)
-    #expect(harbour.routerRuns == true)
+    #expect(harbour.router == .running)
   }
 
   @Test func addsChangesAndRemoves() async throws {
@@ -110,20 +109,22 @@ let command = Start.command("pnpm dev", folder: "/tools/web", atLogin: false)
     #expect(harbour.tools.isEmpty && harbour.problem == nil)
   }
 
-  @Test func aRouterThatFailsSaysWhy() async throws {
-    let mac = PretendMac()
-    mac.state.withLock { $0.routerFails = true }
-    let harbour = Harbour(system: mac.system)
-    #expect(try await harbour.add(Tool(name: "web", port: 2)) == false)
-    #expect(harbour.problem?.contains("brew install caddy") == true)
+  @Test(arguments: [Router.State.off, .untrusted])
+  func theRouterCanBeStarted(from state: Router.State) async throws {
+    let harbour = Harbour(system: PretendMac(router: state).system)
+    await harbour.refresh()
+    #expect(harbour.router == state)
+    await harbour.startRouter()
+    #expect(harbour.router == .running && harbour.problem == nil)
   }
 
-  @Test func theRouterCanBeStarted() async throws {
-    let harbour = Harbour(system: PretendMac(routerRuns: false).system)
-    await harbour.refresh()
-    #expect(harbour.routerRuns == false)
+  @Test func sayingNoToThePasswordChangesNothing() async throws {
+    let mac = PretendMac(router: .untrusted)
+    mac.state.withLock { $0.isRefused = true }
+    let harbour = Harbour(system: mac.system)
     await harbour.startRouter()
-    #expect(harbour.routerRuns == true)
+    #expect(harbour.router == .untrusted)
+    #expect(harbour.problem?.contains("Nothing was changed") == true)
   }
 }
 
@@ -198,8 +199,10 @@ let command = Start.command("pnpm dev", folder: "/tools/web", atLogin: false)
     #expect(mac.state.withLock { $0.installs } == 1)
   }
 
-  @Test func aRouterNobodyStartedIsLeftAlone() async throws {
-    let mac = PretendMac(routerRuns: false)
+  /// Nor is one that would bring up the password dialog out of nowhere.
+  @Test(arguments: [Router.State.off, .untrusted])
+  func aRouterNobodyStartedIsLeftAlone(state: Router.State) async throws {
+    let mac = PretendMac(router: state)
     mac.state.withLock { $0.routerIsOld = true }
     await Harbour(system: mac.system).bringRouterUpToDate()
     #expect(mac.state.withLock { $0.installs } == 0)
@@ -216,7 +219,7 @@ struct Live {
     let port = try #require(Int(ProcessInfo.processInfo.environment["MOORINGS_LIVE"]!))
     let harbour = Harbour(system: .live(router: URL(filePath: "/dev/null")))
     await harbour.refresh()
-    try #require(harbour.routerRuns == true)
+    try #require(harbour.router == .running)
     let before = harbour.tools
     let tool = try Tool(name: "moorings-check", port: port)
     #expect(await harbour.add(tool), "\(harbour.problem ?? "")")
@@ -225,6 +228,43 @@ struct Live {
     #expect((answer as? HTTPURLResponse)?.statusCode == 200)
     await harbour.remove(tool)
     #expect(harbour.tools == before && harbour.problem == nil)
+  }
+
+  /// A tool Moorings starts itself, changed while it runs: it goes on as it is described now.
+  @Test func aRunningToolFollowsItsChanges() async throws {
+    let folder = FileManager.default.temporaryDirectory.path
+    func tool(_ port: Int, atLogin: Bool) throws -> Tool {
+      try Tool(
+        name: "moorings-check-start", port: port,
+        start: .command(
+          "python3 -I -m http.server \(port) --bind 127.0.0.1", folder: folder, atLogin: atLogin))
+    }
+    let harbour = Harbour(system: .live(router: URL(filePath: "/dev/null")))
+    let first = try tool(5993, atLogin: false)
+    #expect(await harbour.add(first), "\(harbour.problem ?? "")")
+    await harbour.start(first)
+    try await wait(for: .running, first, in: harbour)
+    let second = try tool(5992, atLogin: true)
+    #expect(await harbour.replace(first, with: second), "\(harbour.problem ?? "")")
+    try await wait(for: .running, second, in: harbour)
+    #expect(!Probe.answers(on: 5993))
+    let label = try #require(Launcher.label(of: second))
+    let agent = Paths.loginAgents.appending(path: "\(label).plist").path
+    #expect(FileManager.default.fileExists(atPath: agent))
+    #expect(await harbour.remove(second), "\(harbour.problem ?? "")")
+    #expect(!Probe.answers(on: 5992) && !FileManager.default.fileExists(atPath: agent))
+    #expect(Launcher.agents()[label] == nil)
+    try? FileManager.default.removeItem(at: Launcher.log(of: second))
+  }
+
+  private func wait(
+    for goal: Harbour.Condition, _ tool: Tool, in harbour: Harbour
+  ) async throws {
+    for _ in 0..<75 where harbour.condition(of: tool) != goal {
+      try await Task.sleep(for: .milliseconds(200))
+      await harbour.refresh()
+    }
+    #expect(harbour.condition(of: tool) == goal, "\(harbour.problem ?? "")")
   }
 
   /// A tool that has a login agent already: found with it, stopped and started through it, and
@@ -270,12 +310,7 @@ struct Live {
     #expect(harbour.canStop(tool))
     for isStopping in [true, false] {
       if isStopping { await harbour.stop(tool) } else { await harbour.start(tool) }
-      let goal: Harbour.Condition = isStopping ? .off : .running
-      for _ in 0..<40 where harbour.condition(of: tool) != goal {
-        try await Task.sleep(for: .milliseconds(200))
-        await harbour.refresh()
-      }
-      #expect(harbour.condition(of: tool) == goal, "\(harbour.problem ?? "")")
+      try await wait(for: isStopping ? .off : .running, tool, in: harbour)
     }
     await harbour.remove(tool)
     #expect(harbour.problem == nil && FileManager.default.fileExists(atPath: agent.path))
@@ -308,13 +343,14 @@ struct Pictures {
   @Test(
     arguments: [
       "list", "starting", "problem", "add", "add-nothing", "edit", "edit-agent", "edit-plain",
-      "router-off", "empty",
+      "router-off", "untrusted", "empty",
     ], [false, true])
   func draw(state: String, dark: Bool) async throws {
     let tools = try Self.tools()
     let mac = PretendMac(
       state == "empty" ? [] : tools, answering: [5183, 5184, 4128], kept: ["budget"],
-      found: state == "add-nothing" ? [] : Self.found, routerRuns: state != "router-off")
+      found: state == "add-nothing" ? [] : Self.found,
+      router: state == "router-off" ? .off : state == "untrusted" ? .untrusted : .running)
     mac.state.withLock { $0.startsInVain = true }
     let harbour = Harbour(system: mac.system)
     await harbour.refresh()

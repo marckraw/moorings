@@ -56,15 +56,4 @@ import Testing
     let addresses = Set(sockets.values.joined().compactMap { $0["SockNodeName"] })
     #expect(addresses == ["127.0.0.1", "::1"])
   }
-
-  @Test func onlyRegisteredNamesAreProxied() throws {
-    let data = try CaddyConfig.make(
-      for: [Tool(name: "web", port: 5183)], certificate: URL(filePath: "/c"),
-      key: URL(filePath: "/k"))
-    let text = String(decoding: data, as: UTF8.self)
-    #expect(text.contains(#""dial" : "localhost:5183""#))
-    #expect(text.contains(#""web.localhost""#))
-    #expect(text.contains(#""status_code" : 404"#))
-    #expect(text.contains(#""fd/3""#) && text.contains(#""fd/6""#))
-  }
 }

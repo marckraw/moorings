@@ -1,6 +1,6 @@
 import Foundation
 
-/// The three changes to the list, each carried through to launchd and the router.
+/// The three changes to the list, each carried through to launchd. The router reads the list itself.
 public enum Changes {
   public static func add(_ tool: Tool) throws {
     try edit { try $0.add(tool) }
@@ -21,11 +21,8 @@ public enum Changes {
   }
 
   private static func edit(_ change: (inout Registry) throws -> Void) throws {
-    let old = try Registry.load()
-    var new = old
-    try change(&new)
-    try new.save()
-    let addresses = { (registry: Registry) in registry.tools.map { [$0.name, String($0.port)] } }
-    if addresses(old) != addresses(new) { try Router.apply(new.tools) }
+    var registry = try Registry.load()
+    try change(&registry)
+    try registry.save()
   }
 }

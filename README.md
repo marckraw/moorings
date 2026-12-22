@@ -1,3 +1,5 @@
+<img src="images/icon.svg" width="96" alt="">
+
 # Moorings
 
 Names for the tools that run on your Mac. `localhost:5183` becomes `https://my-tool.localhost`,
@@ -18,44 +20,43 @@ tool is one click too.
 
 ## Try it
 
-Moorings uses two programs from Homebrew: [Caddy](https://caddyserver.com) carries the requests,
-[mkcert](https://github.com/FiloSottile/mkcert) makes the certificates.
+To build it you need Xcode 26 or newer, and Go (`brew install go`). It runs on macOS 15 and later.
 
 ```sh
-brew install caddy mkcert
-mkcert -install              # once: this Mac trusts its own certificates (asks for your password)
-
 git clone https://github.com/marckraw/moorings.git && cd moorings
 ./scripts/make-app.sh --install     # builds the app, puts it in ~/Applications and opens it
 ```
 
-Click the sailboat in the menu bar, press Start once, and add a tool. The names keep working
-when the app is closed, and after a restart.
+Click the sailboat in the menu bar and press Continue. macOS asks for your password once, to
+accept the certificates the names get. Then add a tool. The names keep working when the app is
+closed, and after a restart.
 
 Point at a tool to start it, stop it, copy its address or change it. To start one, Moorings needs
 its folder and its command, such as `pnpm dev`. It suggests both from the project's files, and can
 start the tool at login too. A tool that has a login agent of its own is started and stopped
 through that one, which stays as it is.
 
-The same from the command line:
+There is a command line in the app as well:
 
 ```sh
-swift build -c release && cd .build/release
-./moorings found                    # what is running and could have a name
-./moorings add my-tool 5183
-./moorings install                  # starts the router, now and at every login
+alias moorings=~/Applications/Moorings.app/Contents/Helpers/moorings
+
+moorings found                      # what is running and could have a name
+moorings add my-tool 5183
 open https://my-tool.localhost
 ```
 
 `moorings add my-tool 5183 ~/Projects/my-tool "pnpm dev"` adds one that `moorings start` and
-`moorings stop` work on. `moorings` by itself shows the rest. It needs macOS 15 and Swift 6.
+`moorings stop` work on. `moorings` by itself shows the rest. `moorings uninstall` stops the router
+and takes back the trust.
+
 In Safari, names ending in `.localhost` are reported to open from macOS 26 on. It is tested on
 macOS 27 with Chrome and Safari's engine.
 
 ## How it works
 
 ```
-browser ── https://my-tool.localhost ──▶ launchd's sockets ──▶ router (Caddy) ──▶ localhost:5183
+browser ── https://my-tool.localhost ──▶ launchd's sockets ──▶ the router ──▶ localhost:5183
                                          127.0.0.1 and ::1
                                          ports 80 and 443
 ```
@@ -66,8 +67,12 @@ browser ── https://my-tool.localhost ──▶ launchd's sockets ──▶ r
   network at once, which would show your tools to the whole Wi-Fi. launchd can open them on this
   Mac's own addresses for an agent of your own user. So launchd opens them, and hands them to
   the router: nothing is reachable from outside, and nothing runs as root.
-- **A change.** Adding or removing a tool reloads the router in place, through a control file
-  only your user can open. Requests to the other tools carry on.
+- **The padlock.** On first use Moorings makes two certificates. Your Mac trusts the first, whose
+  key is thrown away as soon as it has signed the second. The second can only sign for names
+  ending in `.localhost`, and browsers and macOS check that. So even with its key, which only your
+  user can read, nobody can pose as a website to you.
+- **A change.** The router looks at the list of tools for every request, so a change counts at
+  once and nothing restarts.
 - **Starting a tool.** launchd runs it, through your own login shell, so it finds the same Node or
   Python as your terminal does. What it prints goes to `~/Library/Logs/Moorings`.
 - **Finding tools.** Moorings asks macOS which of your programs listen on a port, and connects to
@@ -82,13 +87,15 @@ The list of tools is one file you can read and edit:
 
 ```sh
 swift build && swift test                                     # --disable-keychain, if a password dialog comes up
+(cd router && go test ./...)
 MOORINGS_PICTURES=/some/folder swift test --filter Pictures   # draws the window's states
 MOORINGS_LIVE=8000 swift test --filter Live                   # through the real router, to a server on that port
 ```
 
 `Sources/MooringsCore` is the list, what is running, and everything that talks to launchd;
-`Sources/moorings-router` takes launchd's sockets and becomes Caddy; `Sources/MooringsUI` is the
-window.
+`Sources/MooringsUI` is the window. `router` is what listens on ports 80 and 443: some 500 lines of
+Go with nothing but its standard library. On GitHub, `scripts/try-names.sh` tries all of it
+together on a Mac that is thrown away afterwards.
 
 ### Releases
 
