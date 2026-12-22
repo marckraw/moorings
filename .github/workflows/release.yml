@@ -39,6 +39,12 @@ jobs:
       - run: go vet ./... && go test -race ./...
         working-directory: router
       - run: scripts/try-names.sh
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen
+          path: ${{ runner.temp }}/screen.png
+          if-no-files-found: ignore
 
   release:
     needs: [check, names]
@@ -74,7 +80,7 @@ jobs:
             say "Not released: scripts/set-up-releases.sh has not been run yet."; exit 0
           fi
           LAST="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
-          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources router Package.swift Package.resolved VERSION scripts/make-app.sh; then
+          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources router Package.swift Package.resolved VERSION images/AppIcon.icns scripts/make-app.sh; then
             say "Not released: the app is the same as in $LAST."; exit 0
           fi
           VERSION="$(cat VERSION).$(git rev-list --count HEAD)"

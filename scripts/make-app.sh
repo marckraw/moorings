@@ -20,12 +20,14 @@ APP="build/Moorings.app"
 # Without the keychain: everything downloaded is public, and asking brings up a dialog.
 swift build -c release --disable-keychain
 mkdir -p build
-(cd router && CGO_ENABLED=1 GOARCH=arm64 MACOSX_DEPLOYMENT_TARGET=15.0 \
+(cd router && CGO_ENABLED=1 GOARCH=arm64 \
+  CGO_CFLAGS=-mmacosx-version-min=15.0 CGO_LDFLAGS=-mmacosx-version-min=15.0 \
   go build -trimpath -buildvcs=false -ldflags "-s -w" -o ../build/moorings-router .)
 PRODUCTS="$(swift build -c release --disable-keychain --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
+cp images/AppIcon.icns "$APP/Contents/Resources/"
 cp "$PRODUCTS/MooringsApp" "$APP/Contents/MacOS/"
 # The command line lives beside the router, not beside the app: to macOS, "moorings" and
 # "Moorings" are the same file name.
@@ -46,9 +48,11 @@ cat > "$PLIST" <<PLIST
   <key>CFBundleName</key><string>Moorings</string>
   <key>CFBundleExecutable</key><string>MooringsApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <!-- A menu-bar app: no icon in the Dock. -->
   <key>LSUIElement</key><true/>
 </dict>

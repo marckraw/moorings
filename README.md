@@ -1,3 +1,5 @@
+<img src="images/icon.svg" width="96" alt="">
+
 # Moorings
 
 Names for the tools that run on your Mac. `localhost:5183` becomes `https://my-tool.localhost`,

@@ -27,7 +27,14 @@ until_status() { # address, wanted
 }
 
 sudo security authorizationdb write com.apple.trust-settings.user allow 2> /dev/null
-"$MOORINGS" install
+# A dialog nobody can answer would wait for ever: say what the screen shows, and stop.
+perl -e 'alarm 60; exec @ARGV' "$MOORINGS" install || {
+  echo "✘ installing ended with $?"
+  screencapture -x "$RUNNER_TEMP/screen.png" || true
+  tail -20 ~/Library/Logs/Moorings.log || true
+  launchctl print "gui/$(id -u)/dev.mrck.moorings.router" | head -40 || true
+  exit 1
+}
 
 (cd "$SITE" && exec $SERVE 5999) > /dev/null 2>&1 &
 sleep 1
