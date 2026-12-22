@@ -13,7 +13,11 @@ public enum Paths {
   public static let key = folder.appending(path: "certificate-key.pem")
   public static let router = folder.appending(path: "bin/moorings-router")
   public static let log = home.appending(path: "Library/Logs/Moorings.log")
-  public static let agent = home.appending(path: "Library/LaunchAgents/\(label).plist")
+  public static let loginAgents = home.appending(path: "Library/LaunchAgents")
+  public static let agent = loginAgents.appending(path: "\(label).plist")
+  /// The agents of tools that don't start at login: launchd takes them from here when asked.
+  public static let otherAgents = folder.appending(path: "agents")
+  public static let toolLogs = home.appending(path: "Library/Logs/Moorings")
 
   /// A command-line program Homebrew installs. launchd and apps don't get the shell's PATH, so
   /// the usual places are looked in by name.

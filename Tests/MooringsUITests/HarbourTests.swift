@@ -7,7 +7,7 @@ import Testing
 
 @testable import MooringsUI
 
-/// A Mac that exists only in memory: a list, a router that is on or off, and ports that answer.
+/// A Mac that exists only in memory: a list, a router that is on or off, and tools that run.
 final class PretendMac: Sendable {
   struct State {
     var registry = Registry()
@@ -15,68 +15,103 @@ final class PretendMac: Sendable {
     var routerFails = false
     var routerIsOld = false
     var installs = 0
-    var applied: [[String]] = []
+    /// The ports that answer.
+    var answering: Set<Int> = []
+    /// The names of the tools launchd runs for us.
+    var kept: Set<String> = []
+    var found: [Found] = []
+    /// What was started never answers.
+    var startsInVain = false
   }
   let state = Mutex(State())
-  let answering: Set<Int>
 
-  init(_ tools: [(String, Int)] = [], answering: Set<Int> = [], routerRuns: Bool = true) throws {
-    self.answering = answering
-    let made = try tools.map { try Tool(name: $0.0, port: $0.1) }
+  init(
+    _ tools: [Tool] = [], answering: Set<Int> = [], kept: Set<String> = [], found: [Found] = [],
+    routerRuns: Bool = true
+  ) {
     state.withLock {
-      $0.registry = Registry(tools: made)
+      $0.registry = Registry(tools: tools)
+      $0.answering = answering
+      $0.kept = kept
+      $0.found = found
       $0.routerRuns = routerRuns
+    }
+  }
+
+  private func change(_ edit: (inout State) throws -> Void) throws {
+    try state.withLock {
+      if $0.routerFails { throw RouterError.missing(program: "caddy") }
+      try edit(&$0)
     }
   }
 
   var system: HarbourSystem {
     HarbourSystem(
       load: { self.state.withLock { $0.registry } },
-      save: { registry in self.state.withLock { $0.registry = registry } },
+      look: { tools in
+        self.state.withLock { state in
+          Look(
+            answering: Set(tools.filter { state.answering.contains($0.port) }.map(\.id)),
+            kept: state.kept)
+        }
+      },
+      found: { self.state.withLock { $0.found } },
+      add: { tool in try self.change { try $0.registry.add(tool) } },
+      replace: { name, tool in try self.change { try $0.registry.replace(name, with: tool) } },
+      remove: { name in try self.change { try $0.registry.remove(name) } },
+      start: { tool in
+        try self.change {
+          $0.kept.insert(tool.id)
+          if !$0.startsInVain { $0.answering.insert(tool.port) }
+        }
+      },
+      stop: { tool in
+        try self.change {
+          $0.kept.remove(tool.id)
+          $0.answering.remove(tool.port)
+        }
+      },
       routerIsInstalled: { self.state.withLock { $0.routerRuns } },
       routerIsCurrent: { self.state.withLock { !$0.routerIsOld } },
-      installRouter: { _ in
+      installRouter: {
         self.state.withLock {
           $0.routerRuns = true
           $0.routerIsOld = false
           $0.installs += 1
         }
-      },
-      applyToRouter: { registry in
-        try self.state.withLock {
-          if $0.routerFails { throw RouterError.missing(program: "caddy") }
-          $0.applied.append(registry.tools.map(\.name))
-        }
-      },
-      answers: { self.answering.contains($0.port) })
+      })
   }
 }
 
+let command = Start.command("pnpm dev", folder: "/tools/web", atLogin: false)
+
 @MainActor @Suite struct HarbourTests {
   @Test func showsWhichToolsAnswer() async throws {
-    let mac = try PretendMac([("api", 1), ("web", 2)], answering: [2])
-    let harbour = Harbour(system: mac.system)
+    let api = try Tool(name: "api", port: 1)
+    let web = try Tool(name: "web", port: 2)
+    let harbour = Harbour(system: PretendMac([api, web], answering: [2]).system)
     #expect(harbour.routerRuns == nil)
     await harbour.refresh()
-    #expect(harbour.tools.map(\.name) == ["api", "web"])
-    #expect(harbour.running == ["web"])
+    #expect(harbour.tools == [api, web])
+    #expect(harbour.condition(of: api) == .off && harbour.condition(of: web) == .running)
     #expect(harbour.routerRuns == true)
   }
 
-  @Test func addingAndRemovingReachesTheRouter() async throws {
-    let mac = try PretendMac()
-    let harbour = Harbour(system: mac.system)
+  @Test func addsChangesAndRemoves() async throws {
+    let harbour = Harbour(system: PretendMac().system)
     let tool = try Tool(name: "web", port: 2)
     #expect(await harbour.add(tool))
     #expect(await harbour.add(tool) == false)
     #expect(harbour.problem?.contains("already registered") == true)
-    await harbour.remove(tool)
+    let renamed = try Tool(name: "site", port: 3, start: command)
+    #expect(await harbour.replace(tool, with: renamed))
+    #expect(harbour.tools == [renamed] && harbour.problem == nil)
+    #expect(await harbour.remove(renamed))
     #expect(harbour.tools.isEmpty && harbour.problem == nil)
-    #expect(mac.state.withLock { $0.applied } == [["web"], []])
   }
 
   @Test func aRouterThatFailsSaysWhy() async throws {
-    let mac = try PretendMac()
+    let mac = PretendMac()
     mac.state.withLock { $0.routerFails = true }
     let harbour = Harbour(system: mac.system)
     #expect(try await harbour.add(Tool(name: "web", port: 2)) == false)
@@ -84,7 +119,7 @@ final class PretendMac: Sendable {
   }
 
   @Test func theRouterCanBeStarted() async throws {
-    let harbour = Harbour(system: try PretendMac(routerRuns: false).system)
+    let harbour = Harbour(system: PretendMac(routerRuns: false).system)
     await harbour.refresh()
     #expect(harbour.routerRuns == false)
     await harbour.startRouter()
@@ -92,9 +127,69 @@ final class PretendMac: Sendable {
   }
 }
 
+@MainActor @Suite struct FoundTests {
+  @Test func offersOnlyWhatHasNoNameYet() async throws {
+    let web = Found(port: 2, program: "node", folder: "/tools/web", suggestedName: "web")
+    let api = Found(port: 1, program: "bun", folder: "/tools/api", suggestedName: "api")
+    let mac = PretendMac([try Tool(name: "web", port: 2)], found: [api, web])
+    let harbour = Harbour(system: mac.system)
+    #expect(harbour.unnamed == nil)
+    await harbour.lookForUnnamed()
+    #expect(harbour.unnamed == [api])
+    await harbour.add(api)
+    #expect(harbour.unnamed == [] && harbour.tools.map(\.name) == ["api", "web"])
+  }
+
+  @Test func aTakenNameGetsThePortBehindIt() async throws {
+    let found = Found(
+      port: 3, program: "node", folder: "/tools/web", suggestedName: "web", suggestedStart: command)
+    let harbour = Harbour(
+      system: PretendMac([try Tool(name: "web", port: 2)], found: [found]).system)
+    await harbour.refresh()
+    await harbour.add(found)
+    #expect(harbour.tools.last?.name == "web-3" && harbour.tools.last?.start == command)
+  }
+}
+
+@MainActor @Suite struct StartTests {
+  @Test func startsAndStops() async throws {
+    let tool = try Tool(name: "web", port: 2, start: command)
+    let harbour = Harbour(system: PretendMac([tool]).system)
+    await harbour.refresh()
+    #expect(harbour.canStart(tool) && !harbour.canStop(tool))
+    await harbour.start(tool)
+    #expect(harbour.condition(of: tool) == .running)
+    #expect(!harbour.canStart(tool) && harbour.canStop(tool))
+    await harbour.stop(tool)
+    #expect(harbour.condition(of: tool) == .off && harbour.canStart(tool))
+  }
+
+  /// Started in a terminal: not ours to stop, and a second one would only fight for the port.
+  @Test func whatSomeoneElseStartedIsLeftAlone() async throws {
+    let tool = try Tool(name: "web", port: 2, start: command)
+    let harbour = Harbour(system: PretendMac([tool], answering: [2]).system)
+    await harbour.refresh()
+    #expect(!harbour.canStart(tool) && !harbour.canStop(tool))
+  }
+
+  @Test func oneThatNeverAnswersIsReported() async throws {
+    let tool = try Tool(name: "web", port: 2, start: command)
+    let mac = PretendMac([tool])
+    mac.state.withLock { $0.startsInVain = true }
+    let patient = Harbour(system: mac.system)
+    await patient.start(tool)
+    #expect(patient.condition(of: tool) == .doing(.starting) && patient.problem == nil)
+    let harbour = Harbour(system: mac.system, patience: 0)
+    await harbour.start(tool)
+    #expect(harbour.condition(of: tool) == .off)
+    #expect(harbour.problem?.contains("log") == true)
+    #expect(harbour.canStop(tool))
+  }
+}
+
 @MainActor @Suite struct UpdateTests {
   @Test func anOldRouterIsReplacedAfterTheAppWasUpdated() async throws {
-    let mac = try PretendMac()
+    let mac = PretendMac()
     let harbour = Harbour(system: mac.system)
     await harbour.bringRouterUpToDate()
     #expect(mac.state.withLock { $0.installs } == 0)
@@ -104,17 +199,18 @@ final class PretendMac: Sendable {
   }
 
   @Test func aRouterNobodyStartedIsLeftAlone() async throws {
-    let mac = try PretendMac(routerRuns: false)
+    let mac = PretendMac(routerRuns: false)
     mac.state.withLock { $0.routerIsOld = true }
     await Harbour(system: mac.system).bringRouterUpToDate()
     #expect(mac.state.withLock { $0.installs } == 0)
   }
 }
 
-/// The window's own path to the real router: registers a name, opens it, and takes it away again.
+/// The window's own path to the real router and launchd, with names and an agent of its own that
+/// it takes away again.
 /// `MOORINGS_LIVE=<a port that answers http> swift test --filter Live`
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["MOORINGS_LIVE"] != nil))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MOORINGS_LIVE"] != nil))
 struct Live {
   @Test func aNameWorksFromAddingToRemoving() async throws {
     let port = try #require(Int(ProcessInfo.processInfo.environment["MOORINGS_LIVE"]!))
@@ -124,11 +220,66 @@ struct Live {
     let before = harbour.tools
     let tool = try Tool(name: "moorings-check", port: port)
     #expect(await harbour.add(tool), "\(harbour.problem ?? "")")
-    #expect(harbour.running.contains(tool.id))
+    #expect(harbour.condition(of: tool) == .running)
     let (_, answer) = try await URLSession.shared.data(from: tool.url)
     #expect((answer as? HTTPURLResponse)?.statusCode == 200)
     await harbour.remove(tool)
     #expect(harbour.tools == before && harbour.problem == nil)
+  }
+
+  /// A tool that has a login agent already: found with it, stopped and started through it, and
+  /// the agent is still there after the name is gone.
+  @Test func anAgentOfItsOwnIsUsedAndLeftInPlace() async throws {
+    let label = "dev.mrck.moorings-check"
+    let domain = "gui/\(getuid())"
+    let folder = FileManager.default.temporaryDirectory.appending(path: "moorings-check-agent")
+    let agent = Paths.loginAgents.appending(path: "\(label).plist")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let plist: [String: Any] = [
+      "Label": label, "WorkingDirectory": folder.path, "RunAtLoad": true,
+      "ProgramArguments": [
+        "/usr/bin/python3", "-I", "-m", "http.server", "5994", "--bind", "127.0.0.1",
+      ],
+    ]
+    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+      .write(to: agent)
+    defer {
+      _ = try? Process.run(
+        URL(filePath: "/bin/launchctl"), arguments: ["bootout", "\(domain)/\(label)"]
+      )
+      .waitUntilExit()
+      try? FileManager.default.removeItem(at: agent)
+      try? FileManager.default.removeItem(at: folder)
+    }
+    try Process.run(
+      URL(filePath: "/bin/launchctl"), arguments: ["bootstrap", domain, agent.path]
+    ).waitUntilExit()
+
+    let harbour = Harbour(system: .live(router: URL(filePath: "/dev/null")))
+    await harbour.refresh()
+    var found: Found?
+    for _ in 0..<40 where found == nil {
+      try await Task.sleep(for: .milliseconds(200))
+      await harbour.lookForUnnamed()
+      found = harbour.unnamed?.first { $0.port == 5994 }
+    }
+    let seen = try #require(found)
+    #expect(seen.suggestedName == "moorings-check-agent" && seen.suggestedStart == .agent(label))
+    await harbour.add(seen)
+    let tool = try #require(harbour.tools.first { $0.port == 5994 })
+    #expect(harbour.canStop(tool))
+    for isStopping in [true, false] {
+      if isStopping { await harbour.stop(tool) } else { await harbour.start(tool) }
+      let goal: Harbour.Condition = isStopping ? .off : .running
+      for _ in 0..<40 where harbour.condition(of: tool) != goal {
+        try await Task.sleep(for: .milliseconds(200))
+        await harbour.refresh()
+      }
+      #expect(harbour.condition(of: tool) == goal, "\(harbour.problem ?? "")")
+    }
+    await harbour.remove(tool)
+    #expect(harbour.problem == nil && FileManager.default.fileExists(atPath: agent.path))
+    #expect(Launcher.agents()[label] ?? 0 > 0)
   }
 }
 
@@ -137,21 +288,53 @@ struct Live {
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["MOORINGS_PICTURES"] != nil))
 struct Pictures {
-  static let tools = [("budget", 5183), ("notes", 5184), ("photo-sorter", 8400), ("reader", 4128)]
+  static func tools() throws -> [Tool] {
+    try [
+      Tool(name: "budget", port: 5183, start: .agent("com.example.budget")),
+      Tool(name: "notes", port: 5184),
+      Tool(
+        name: "photo-sorter", port: 8400,
+        start: .command(
+          "pnpm dev", folder: NSHomeDirectory() + "/Projects/photo-sorter", atLogin: true)),
+      Tool(name: "reader", port: 4128),
+    ]
+  }
 
-  @Test(arguments: ["list", "adding", "removing", "router-off", "empty"], [false, true])
+  static let found = [
+    Found(port: 3000, program: "node", folder: "/tools/atlas/web", suggestedName: "atlas-web"),
+    Found(port: 8000, program: "python3.14", folder: "/tools/recipes", suggestedName: "recipes"),
+  ]
+
+  @Test(
+    arguments: [
+      "list", "starting", "problem", "add", "add-nothing", "edit", "edit-agent", "edit-plain",
+      "router-off", "empty",
+    ], [false, true])
   func draw(state: String, dark: Bool) async throws {
-    let mac = try PretendMac(
-      state == "empty" ? [] : Self.tools, answering: [5183, 5184, 4128],
-      routerRuns: state != "router-off")
+    let tools = try Self.tools()
+    let mac = PretendMac(
+      state == "empty" ? [] : tools, answering: [5183, 5184, 4128], kept: ["budget"],
+      found: state == "add-nothing" ? [] : Self.found, routerRuns: state != "router-off")
+    mac.state.withLock { $0.startsInVain = true }
     let harbour = Harbour(system: mac.system)
     await harbour.refresh()
+    if state == "starting" { await harbour.start(tools[2]) }
+    if state == "problem" {
+      harbour.problem =
+        "photo-sorter was started, but nothing answers on its port yet. Its log may say why."
+    }
+    if state.hasPrefix("add") { await harbour.lookForUnnamed() }
+    let page: HarbourView<EmptyView>.Page =
+      switch state {
+      case "add", "add-nothing": .add
+      case "edit": .edit(tools[2])
+      case "edit-agent": .edit(tools[0])
+      case "edit-plain": .edit(tools[1])
+      default: .list
+      }
     let view = NSHostingView(
-      rootView: HarbourView(
-        harbour: harbour, isAdding: state == "adding",
-        removing: state == "removing" ? "notes" : nil, menu: {}
-        )
-      .background(Color(nsColor: .windowBackgroundColor)))
+      rootView: HarbourView(harbour: harbour, page: page) {}
+        .background(Color(nsColor: .windowBackgroundColor)))
     let window = NSWindow(
       contentRect: .init(origin: .zero, size: view.fittingSize), styleMask: .borderless,
       backing: .buffered, defer: false)

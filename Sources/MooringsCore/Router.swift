@@ -4,7 +4,6 @@ import Foundation
 public enum RouterError: LocalizedError {
   case missing(program: String)
   case untrustedAuthority
-  case failed(command: String, output: String)
   case notAnswering
 
   public var errorDescription: String? {
@@ -12,7 +11,6 @@ public enum RouterError: LocalizedError {
     case .missing(let program): "\(program) is not installed. Run: brew install \(program)"
     case .untrustedAuthority:
       "This Mac does not trust local certificates yet. Run once: mkcert -install"
-    case .failed(let command, let output): "\(command) failed: \(output)"
     case .notAnswering: "The router started but doesn't answer. Its log: \(Paths.log.path)"
     }
   }
@@ -25,7 +23,7 @@ public enum Router {
   private static var service: String { "\(domain)/\(Paths.label)" }
 
   public static var isInstalled: Bool {
-    (try? run("/bin/launchctl", "print", service)) != nil
+    (try? Shell.run("/bin/launchctl", "print", service)) != nil
   }
 
   /// Puts the router in place, or puts a newer one in its place.
@@ -39,11 +37,11 @@ public enum Router {
     try files.createDirectory(
       at: Paths.agent.deletingLastPathComponent(), withIntermediateDirectories: true)
     try agent().write(to: Paths.agent, options: .atomic)
-    if isInstalled { _ = try? run("/bin/launchctl", "bootout", service) }
+    if isInstalled { _ = try? Shell.run("/bin/launchctl", "bootout", service) }
     try? files.removeItem(at: Paths.control)
     // launchd needs a moment to let go of the sockets before it can open them again.
     try retry(every: 0.15, times: 20) {
-      try run("/bin/launchctl", "bootstrap", domain, Paths.agent.path)
+      try Shell.run("/bin/launchctl", "bootstrap", domain, Paths.agent.path)
     }
     try retry(every: 0.1, times: 80) {
       guard files.fileExists(atPath: Paths.control.path) else { throw RouterError.notAnswering }
@@ -64,13 +62,13 @@ public enum Router {
     guard isInstalled else { return }
     guard let caddy = Paths.program("caddy") else { throw RouterError.missing(program: "caddy") }
     // --force: the names may be the same and the certificate new.
-    try run(
+    try Shell.run(
       caddy.path, "reload", "--force", "--config", Paths.caddyConfig.path,
       "--address", "unix/\(Paths.control.path)")
   }
 
   public static func uninstall() throws {
-    if isInstalled { try run("/bin/launchctl", "bootout", service) }
+    if isInstalled { try Shell.run("/bin/launchctl", "bootout", service) }
     try? FileManager.default.removeItem(at: Paths.agent)
   }
 
@@ -85,13 +83,14 @@ public enum Router {
   /// One certificate with every name on it. Browsers refuse “*.localhost”, so each is spelled out.
   private static func makeCertificate(for tools: [Tool]) throws {
     guard let mkcert = Paths.program("mkcert") else { throw RouterError.missing(program: "mkcert") }
-    let folder = try run(mkcert.path, "-CAROOT").trimmingCharacters(in: .whitespacesAndNewlines)
+    let folder = try Shell.run(mkcert.path, "-CAROOT").trimmingCharacters(
+      in: .whitespacesAndNewlines)
     let authority = URL(filePath: folder).appending(path: "rootCA.pem").path
-    guard (try? run("/usr/bin/security", "verify-cert", "-c", authority)) != nil else {
+    guard (try? Shell.run("/usr/bin/security", "verify-cert", "-c", authority)) != nil else {
       throw RouterError.untrustedAuthority
     }
     let names = tools.isEmpty ? ["moorings.localhost"] : tools.map(\.host)
-    try run(
+    try Shell.run(
       mkcert.path,
       ["-cert-file", Paths.certificate.path, "-key-file", Paths.key.path] + names)
   }
@@ -114,29 +113,5 @@ public enum Router {
       "StandardErrorPath": Paths.log.path,
     ]
     return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-  }
-
-  @discardableResult
-  private static func run(_ program: String, _ arguments: String...) throws -> String {
-    try run(program, arguments)
-  }
-
-  @discardableResult
-  private static func run(_ program: String, _ arguments: [String]) throws -> String {
-    let process = Process()
-    let pipe = Pipe()
-    process.executableURL = URL(filePath: program)
-    process.arguments = arguments
-    process.standardOutput = pipe
-    process.standardError = pipe
-    try process.run()
-    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-      let command = ([URL(filePath: program).lastPathComponent] + arguments).joined(separator: " ")
-      throw RouterError.failed(
-        command: command, output: output.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-    return output
   }
 }

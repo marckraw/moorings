@@ -4,76 +4,58 @@ import SwiftUI
 
 /// The window under the menu-bar icon.
 public struct HarbourView<Menu: View>: View {
+  /// What the window shows. It changes in place: a second window would close this one.
+  public enum Page: Equatable {
+    case list, add
+    case edit(Tool)
+  }
+
   @Bindable private var harbour: Harbour
+  @State private var page: Page
   private let menu: Menu
-  @State private var isAdding: Bool
-  /// The tool whose row asks whether to remove it: one at a time.
-  @State private var removing: Tool.ID?
 
   /// `menu` holds what is about the app and not about a tool.
-  public init(
-    harbour: Harbour, isAdding: Bool = false, removing: Tool.ID? = nil,
-    @ViewBuilder menu: () -> Menu
-  ) {
+  public init(harbour: Harbour, page: Page = .list, @ViewBuilder menu: () -> Menu) {
     self.harbour = harbour
     self.menu = menu()
-    _isAdding = State(initialValue: isAdding)
-    _removing = State(initialValue: removing)
+    _page = State(initialValue: page)
   }
 
   public var body: some View {
     VStack(spacing: 0) {
-      header
-      if harbour.routerRuns == false { RouterNotice(harbour: harbour) }
-      if isAdding {
-        AddToolForm(harbour: harbour) { isAdding = false }
-        Divider().padding(.horizontal, 14)
+      switch page {
+      case .list:
+        PageHeader(title: "Moorings") {
+          Button("Add a tool", systemImage: "plus") { page = .add }.help("Add a tool")
+        }
+        if harbour.routerRuns == false { RouterNotice(harbour: harbour) }
+        if harbour.tools.isEmpty { empty } else { list }
+      case .add:
+        PageHeader(title: "Add a tool", onBack: { page = .list }) {}
+        AddPage(harbour: harbour) { page = .list }
+      case .edit(let tool):
+        PageHeader(title: tool.name, onBack: { page = .list }) {}
+        EditPage(harbour: harbour, tool: tool) { page = .list }
       }
-      if harbour.tools.isEmpty { empty } else { list }
       if let problem = harbour.problem { ProblemNotice(text: problem) { harbour.problem = nil } }
-      footer
+      if page == .list { footer }
     }
-    .frame(width: 320)
+    .frame(width: 330)
     .task {
       // Only while the window is open: a closed one looks at nothing.
       harbour.isWindowOpen = true
       defer { harbour.isWindowOpen = false }
       while !Task.isCancelled {
         await harbour.refresh()
-        try? await Task.sleep(for: .seconds(3))
+        try? await Task.sleep(for: .seconds(2))
       }
     }
-  }
-
-  private var header: some View {
-    HStack {
-      Text("Moorings").font(.headline)
-      Spacer()
-      Button(isAdding ? "Close" : "Add a tool", systemImage: isAdding ? "xmark" : "plus") {
-        isAdding.toggle()
-      }
-      .labelStyle(.iconOnly)
-      .buttonStyle(.borderless)
-      .help(isAdding ? "Close" : "Add a tool")
-    }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 8)
   }
 
   private var list: some View {
     VStack(spacing: 1) {
       ForEach(harbour.tools) { tool in
-        if removing == tool.id {
-          RemoveRow(tool: tool) {
-            removing = nil
-          } onRemove: {
-            removing = nil
-            Task { await harbour.remove(tool) }
-          }
-        } else {
-          ToolRow(tool: tool, isRunning: harbour.running.contains(tool.id)) { removing = tool.id }
-        }
+        ToolRow(harbour: harbour, tool: tool) { page = .edit(tool) }
       }
     }
     .padding(6)
@@ -84,7 +66,7 @@ public struct HarbourView<Menu: View>: View {
       Text("No tools yet").fontWeight(.medium)
       Text("Give a tool on this Mac a name, and open it at name.localhost.")
         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-      if !isAdding { Button("Add a tool") { isAdding = true }.padding(.top, 4) }
+      Button("See what is running") { page = .add }.padding(.top, 4)
     }
     .padding(.horizontal, 28)
     .padding(.vertical, 22)
@@ -112,36 +94,73 @@ public struct HarbourView<Menu: View>: View {
   private var summary: String {
     let count = harbour.tools.count
     guard count > 0 else { return "" }
-    return "\(harbour.running.count) of \(count) running"
+    return "\(harbour.tools.count { harbour.condition(of: $0) == .running }) of \(count) running"
   }
 }
 
-/// One tool. The row opens it; pointing at it brings up copying its address and forgetting it.
+struct PageHeader<Trailing: View>: View {
+  let title: String
+  var onBack: (() -> Void)?
+  @ViewBuilder let trailing: Trailing
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let onBack {
+        Button("Back", systemImage: "chevron.left", action: onBack)
+          .keyboardShortcut(.cancelAction).help("Back")
+      }
+      Text(title).font(.headline).lineLimit(1)
+      Spacer()
+      trailing
+    }
+    .labelStyle(.iconOnly)
+    .buttonStyle(.borderless)
+    .padding(.horizontal, 14)
+    .padding(.top, 12)
+    .padding(.bottom, 8)
+  }
+}
+
+/// One tool. The row opens it; pointing at it brings up what else can be done.
 struct ToolRow: View {
+  let harbour: Harbour
   let tool: Tool
-  let isRunning: Bool
-  let onRemove: () -> Void
+  let onEdit: () -> Void
 
   @Environment(\.openURL) private var openURL
   @State private var isPointedAt = false
 
+  private var condition: Harbour.Condition { harbour.condition(of: tool) }
+
+  private var words: String {
+    switch condition {
+    case .running: tool.host
+    case .off: "Not running"
+    case .doing(.starting): "Starting…"
+    case .doing(.stopping): "Stopping…"
+    }
+  }
+
   var body: some View {
     HStack(spacing: 10) {
-      // Filled or hollow, so it tells without its colour too.
-      Image(systemName: isRunning ? "circle.fill" : "circle")
-        .font(.system(size: 8, weight: .bold))
-        .foregroundStyle(isRunning ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+      mark.frame(width: 12)
       VStack(alignment: .leading, spacing: 1) {
         Text(tool.name).fontWeight(.medium).lineLimit(1)
-        Text(isRunning ? tool.host : "Not running")
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(words).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer(minLength: 8)
       if isPointedAt {
+        if harbour.canStop(tool) {
+          Button("Stop", systemImage: "stop.fill") { Task { await harbour.stop(tool) } }
+            .help("Stop")
+        } else if harbour.canStart(tool) {
+          Button("Start", systemImage: "play.fill") { Task { await harbour.start(tool) } }
+            .help("Start")
+        }
         Button("Copy the address", systemImage: "doc.on.doc", action: copy)
           .help("Copy the address")
-        Button("Remove", systemImage: "trash", action: onRemove)
-          .help("Remove from the list")
+        Button("Change", systemImage: "slider.horizontal.3", action: onEdit)
+          .help("Change or remove")
       } else {
         Text(String(tool.port)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
       }
@@ -157,89 +176,31 @@ struct ToolRow: View {
     .onHover { isPointedAt = $0 }
     .onTapGesture { openURL(tool.url) }
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(tool.name), \(isRunning ? "running" : "not running")")
+    .accessibilityLabel("\(tool.name), \(condition == .running ? "running" : words)")
     .accessibilityAddTraits(.isButton)
     .accessibilityAction { openURL(tool.url) }
     .accessibilityAction(named: "Copy the address", copy)
-    .accessibilityAction(named: "Remove", onRemove)
+    .accessibilityAction(named: "Change or remove", onEdit)
+    .accessibilityActions {
+      if harbour.canStop(tool) { Button("Stop") { Task { await harbour.stop(tool) } } }
+      if harbour.canStart(tool) { Button("Start") { Task { await harbour.start(tool) } } }
+    }
+  }
+
+  /// Filled, hollow or turning, so it tells without its colour too.
+  @ViewBuilder private var mark: some View {
+    switch condition {
+    case .doing: ProgressView().controlSize(.mini)
+    case .running:
+      Image(systemName: "circle.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(.green)
+    case .off:
+      Image(systemName: "circle").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+    }
   }
 
   private func copy() {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(tool.url.absoluteString, forType: .string)
-  }
-}
-
-/// Asks in the row itself: a dialog would take the menu bar's window away with it.
-struct RemoveRow: View {
-  let tool: Tool
-  let onKeep: () -> Void
-  let onRemove: () -> Void
-
-  var body: some View {
-    HStack(spacing: 8) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Remove \(tool.name)?").fontWeight(.medium).lineLimit(1)
-        Text("Only its name goes.").font(.caption).foregroundStyle(.secondary)
-      }
-      Spacer(minLength: 8)
-      Button("Keep", action: onKeep).keyboardShortcut(.cancelAction)
-      Button("Remove", role: .destructive, action: onRemove)
-    }
-    .controlSize(.small)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 7)
-    .background(.quaternary, in: .rect(cornerRadius: 7))
-  }
-}
-
-/// Name and port, with the address they make shown while typing.
-struct AddToolForm: View {
-  let harbour: Harbour
-  let onDone: () -> Void
-
-  @State private var name = ""
-  @State private var port = ""
-  @FocusState private var nameIsFocused: Bool
-
-  private var entry: Result<Tool, any Error>? {
-    guard !name.isEmpty, let number = Int(port) else { return nil }
-    return Result { try Tool(name: name, port: number) }
-  }
-
-  private var hint: (text: String, isProblem: Bool) {
-    switch entry {
-    case .success(let tool): (tool.host, false)
-    case .failure(let error): (error.localizedDescription, true)
-    case nil: ("The name goes in front of .localhost", false)
-    }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        TextField("Name", text: $name, prompt: Text("my-tool")).focused($nameIsFocused)
-        TextField("Port", text: $port, prompt: Text("5183")).frame(width: 64)
-        Button("Add", action: add)
-          .keyboardShortcut(.defaultAction)
-          .disabled((try? entry?.get()) == nil || harbour.isBusy)
-      }
-      .textFieldStyle(.roundedBorder)
-      .labelsHidden()
-      Text(hint.text)
-        .font(.caption)
-        .foregroundStyle(hint.isProblem ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    .padding(.horizontal, 14)
-    .padding(.bottom, 12)
-    .onSubmit(add)
-    .onAppear { nameIsFocused = true }
-  }
-
-  private func add() {
-    guard let tool = try? entry?.get() else { return }
-    Task { if await harbour.add(tool) { onDone() } }
   }
 }
 

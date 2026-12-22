@@ -14,6 +14,21 @@ public struct Registry: Codable, Equatable, Sendable {
     tools.sort { $0.name < $1.name }
   }
 
+  public func tool(named name: String) throws -> Tool {
+    guard let tool = tools.first(where: { $0.name == name }) else {
+      throw RegistryError.unknown(name)
+    }
+    return tool
+  }
+
+  /// Puts a tool in the place of the one called `name`, which may give it another name.
+  public mutating func replace(_ name: String, with tool: Tool) throws {
+    var changed = self
+    try changed.remove(name)
+    try changed.add(tool)
+    self = changed
+  }
+
   public mutating func remove(_ name: String) throws {
     guard let index = tools.firstIndex(where: { $0.name == name }) else {
       throw RegistryError.unknown(name)

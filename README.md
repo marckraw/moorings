@@ -9,7 +9,8 @@ with a padlock, on this Mac only, and without an administrator password.
 </picture>
 
 A menu-bar app and a command line over one list: see which tools are running, open one with a
-click, add one by name and port.
+click, start and stop them. It finds what is running already and suggests a name, so adding a
+tool is one click too.
 
 > [!NOTE]
 > Early: you build it yourself for now. What is next is in the
@@ -31,17 +32,23 @@ git clone https://github.com/marckraw/moorings.git && cd moorings
 Click the sailboat in the menu bar, press Start once, and add a tool. The names keep working
 when the app is closed, and after a restart.
 
+Point at a tool to start it, stop it, copy its address or change it. To start one, Moorings needs
+its folder and its command, such as `pnpm dev`. It suggests both from the project's files, and can
+start the tool at login too. A tool that has a login agent of its own is started and stopped
+through that one, which stays as it is.
+
 The same from the command line:
 
 ```sh
 swift build -c release && cd .build/release
+./moorings found                    # what is running and could have a name
 ./moorings add my-tool 5183
 ./moorings install                  # starts the router, now and at every login
 open https://my-tool.localhost
 ```
 
-`moorings list` shows each name, its port and whether anything answers there. `moorings remove
-my-tool` forgets one, and `moorings uninstall` stops it all. It needs macOS 15 and Swift 6.
+`moorings add my-tool 5183 ~/Projects/my-tool "pnpm dev"` adds one that `moorings start` and
+`moorings stop` work on. `moorings` by itself shows the rest. It needs macOS 15 and Swift 6.
 In Safari, names ending in `.localhost` are reported to open from macOS 26 on. It is tested on
 macOS 27 with Chrome and Safari's engine.
 
@@ -61,6 +68,10 @@ browser ── https://my-tool.localhost ──▶ launchd's sockets ──▶ r
   the router: nothing is reachable from outside, and nothing runs as root.
 - **A change.** Adding or removing a tool reloads the router in place, through a control file
   only your user can open. Requests to the other tools carry on.
+- **Starting a tool.** launchd runs it, through your own login shell, so it finds the same Node or
+  Python as your terminal does. What it prints goes to `~/Library/Logs/Moorings`.
+- **Finding tools.** Moorings asks macOS which of your programs listen on a port, and connects to
+  none of them. Apps, databases and macOS itself are left out.
 - **Strangers.** Only registered names go anywhere. A web page that points a name of its own at
   your Mac gets a 404.
 
@@ -75,7 +86,7 @@ MOORINGS_PICTURES=/some/folder swift test --filter Pictures   # draws the window
 MOORINGS_LIVE=8000 swift test --filter Live                   # through the real router, to a server on that port
 ```
 
-`Sources/MooringsCore` is the list, the router's configuration and its launchd agent;
+`Sources/MooringsCore` is the list, what is running, and everything that talks to launchd;
 `Sources/moorings-router` takes launchd's sockets and becomes Caddy; `Sources/MooringsUI` is the
 window.
 

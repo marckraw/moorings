@@ -4,42 +4,67 @@ import MooringsCore
 let usage = """
   Names for the tools that run on this Mac.
 
-    moorings install              start the router, now and at every login
-    moorings add <name> <port>    https://<name>.localhost goes to that port
+    moorings install               start the router, now and at every login
+    moorings found                 what is running and could have a name
+    moorings add <name> <port>     https://<name>.localhost goes to that port
+    moorings add <name> <port> <folder> <command>
+                                   the same, for a tool Moorings can start and stop
+    moorings start <name>
+    moorings stop <name>
+    moorings login <name> on|off   whether it starts at login
     moorings remove <name>
     moorings list
-    moorings uninstall            stop the router; the list of tools stays
+    moorings uninstall             stop the router; the list of tools stays
   """
 
 func main(_ arguments: [String]) throws {
-  var registry = try Registry.load()
-  switch (arguments.first, arguments.count) {
-  case ("install", 1):
-    let here = URL(filePath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-    let router = (Bundle.main.executableURL ?? here).deletingLastPathComponent()
-      .appending(path: "moorings-router")
-    try Router.install(routerProgram: router, tools: registry.tools)
+  let rest = Array(arguments.dropFirst())
+  switch (arguments.first, rest.count) {
+  case ("install", 0):
+    let router = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
+      .resolvingSymlinksInPath().deletingLastPathComponent().appending(path: "moorings-router")
+    try Router.install(routerProgram: router, tools: Registry.load().tools)
     print("The router is running. It starts at login too.")
-  case ("add", 3):
-    guard let port = Int(arguments[2]) else { throw RegistryError.badPort(0) }
-    let tool = try Tool(name: arguments[1], port: port)
-    try registry.add(tool)
-    try registry.save()
-    try Router.apply(registry.tools)
+  case ("found", 0):
+    let named = Set(try Registry.load().tools.map(\.port))
+    for found in Discovery.running() where !named.contains(found.port) {
+      print("\(found.suggestedName)  \(found.port)  \(found.program) in \(found.folder)")
+    }
+  case ("add", 2), ("add", 4):
+    guard let port = Int(rest[1]) else { throw RegistryError.badPort(0) }
+    let start: Start? =
+      rest.count == 4
+      ? .command(rest[3], folder: URL(filePath: rest[2]).standardizedFileURL.path, atLogin: false)
+      : nil
+    let tool = try Tool(name: rest[0], port: port, start: start)
+    try Changes.add(tool)
     print("\(tool.url) → localhost:\(tool.port)")
-  case ("remove", 2):
-    try registry.remove(arguments[1])
-    try registry.save()
-    try Router.apply(registry.tools)
-    print("Removed \(arguments[1]).")
-  case ("list", 1):
-    if registry.tools.isEmpty { print("No tools yet. Add one: moorings add <name> <port>") }
-    for tool in registry.tools {
+  case ("start", 1):
+    try Launcher.start(Registry.load().tool(named: rest[0]))
+    print("Started \(rest[0]).")
+  case ("stop", 1):
+    try Launcher.stop(Registry.load().tool(named: rest[0]))
+    print("Stopped \(rest[0]).")
+  case ("login", 2) where ["on", "off"].contains(rest[1]):
+    var tool = try Registry.load().tool(named: rest[0])
+    guard case .command(let command, let folder, _) = tool.start else {
+      throw LauncherError.noWay(tool.name)
+    }
+    tool.start = .command(command, folder: folder, atLogin: rest[1] == "on")
+    try Changes.replace(tool.name, with: tool)
+    print("\(tool.name) \(rest[1] == "on" ? "starts" : "doesn't start") at login.")
+  case ("remove", 1):
+    try Changes.remove(rest[0])
+    print("Removed \(rest[0]).")
+  case ("list", 0):
+    let tools = try Registry.load().tools
+    if tools.isEmpty { print("No tools yet. See what is running: moorings found") }
+    for tool in tools {
       let state = Probe.answers(on: tool.port) ? "running" : "not running"
       print("\(tool.url)  →  localhost:\(tool.port)  \(state)")
     }
     if !Router.isInstalled { print("The router is not running. Start it: moorings install") }
-  case ("uninstall", 1):
+  case ("uninstall", 0):
     try Router.uninstall()
     print("The router is gone. Your list of tools is still in \(Paths.registry.path)")
   default:
