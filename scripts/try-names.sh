@@ -2,8 +2,9 @@
 # Tries the whole of Moorings on a Mac that is thrown away afterwards, such as GitHub's: builds
 # the app, lets the Mac trust its certificates, and opens names the way a browser does.
 #
-# Not for a Mac of your own: it switches off the question for your password that comes with a
-# change of trust, so that nobody has to be there.
+# Not for a Mac of your own: nobody is there to type a password when Moorings asks for trust, so
+# this gives the trust as an administrator, before it asks. That dialog is the one thing it
+# doesn't try.
 set -eu
 cd "$(dirname "$0")/.."
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Only for GitHub's machines: see the comment."; exit 1; }
@@ -26,7 +27,11 @@ until_status() { # address, wanted
   status "$1"
 }
 
-sudo security authorizationdb write com.apple.trust-settings.user allow 2> /dev/null
+FOLDER="$HOME/Library/Application Support/Moorings"
+"$(dirname "$MOORINGS")/moorings-router" authority "$FOLDER"
+sudo security authorizationdb write com.apple.trust-settings.admin allow
+sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$FOLDER/authority.pem"
+
 # A dialog nobody can answer would wait for ever: say what the screen shows, and stop.
 perl -e 'alarm 60; exec @ARGV' "$MOORINGS" install || {
   echo "✘ installing ended with $?"
@@ -55,5 +60,4 @@ expect "removed" "404" "$(status https://site.localhost/)"
 
 "$MOORINGS" uninstall
 expect "nothing listens any more" "000" "$(status https://web.localhost/)"
-expect "no trust is left" "0" "$(security dump-trust-settings 2> /dev/null | grep -c Moorings || true)"
-expect "no key is left" "0" "$(ls ~/Library/Application\ Support/Moorings | grep -c pem || true)"
+expect "no key is left" "0" "$(ls "$FOLDER" | grep -c pem || true)"

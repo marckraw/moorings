@@ -27,16 +27,19 @@ public enum Authority {
     guard trusted == errSecSuccess else { throw RouterError.notTrusted(trusted) }
   }
 
-  public static var isTrusted: Bool {
+  /// By you, or by whoever looks after this Mac.
+  public static var isTrusted: Bool { isTrusted(in: .user) || isTrusted(in: .admin) }
+
+  private static func isTrusted(in domain: SecTrustSettingsDomain) -> Bool {
     guard let certificate else { return false }
     var settings: CFArray?
-    return SecTrustSettingsCopyTrustSettings(certificate, .user, &settings) == errSecSuccess
+    return SecTrustSettingsCopyTrustSettings(certificate, domain, &settings) == errSecSuccess
   }
 
   /// Takes the trust back and removes the authority. macOS asks for this too.
   static func remove() throws {
     if let certificate {
-      if isTrusted {
+      if isTrusted(in: .user) {
         let removed = SecTrustSettingsRemoveTrustSettings(certificate, .user)
         guard removed == errSecSuccess else { throw RouterError.notTrusted(removed) }
       }
