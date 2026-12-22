@@ -9,6 +9,9 @@ let package = Package(
     .executable(name: "moorings-router", targets: ["moorings-router"]),
     .executable(name: "MooringsApp", targets: ["MooringsApp"]),
   ],
+  dependencies: [
+    .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0")
+  ],
   targets: [
     // launchd hands over its sockets through a C call that Swift has no module for.
     .target(name: "CLaunchSockets"),
@@ -17,7 +20,9 @@ let package = Package(
     .executableTarget(name: "moorings", dependencies: ["MooringsCore"]),
     // The app's window is a library, so the tests can draw it.
     .target(name: "MooringsUI", dependencies: ["MooringsCore"]),
-    .executableTarget(name: "MooringsApp", dependencies: ["MooringsUI"]),
+    .executableTarget(
+      name: "MooringsApp",
+      dependencies: ["MooringsUI", .product(name: "Sparkle", package: "Sparkle")]),
     .testTarget(name: "MooringsCoreTests", dependencies: ["MooringsCore"]),
     .testTarget(name: "MooringsUITests", dependencies: ["MooringsUI"]),
   ]

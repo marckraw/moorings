@@ -13,6 +13,8 @@ final class PretendMac: Sendable {
     var registry = Registry()
     var routerRuns = true
     var routerFails = false
+    var routerIsOld = false
+    var installs = 0
     var applied: [[String]] = []
   }
   let state = Mutex(State())
@@ -32,7 +34,14 @@ final class PretendMac: Sendable {
       load: { self.state.withLock { $0.registry } },
       save: { registry in self.state.withLock { $0.registry = registry } },
       routerIsInstalled: { self.state.withLock { $0.routerRuns } },
-      installRouter: { _ in self.state.withLock { $0.routerRuns = true } },
+      routerIsCurrent: { self.state.withLock { !$0.routerIsOld } },
+      installRouter: { _ in
+        self.state.withLock {
+          $0.routerRuns = true
+          $0.routerIsOld = false
+          $0.installs += 1
+        }
+      },
       applyToRouter: { registry in
         try self.state.withLock {
           if $0.routerFails { throw RouterError.missing(program: "caddy") }
@@ -83,6 +92,25 @@ final class PretendMac: Sendable {
   }
 }
 
+@MainActor @Suite struct UpdateTests {
+  @Test func anOldRouterIsReplacedAfterTheAppWasUpdated() async throws {
+    let mac = try PretendMac()
+    let harbour = Harbour(system: mac.system)
+    await harbour.bringRouterUpToDate()
+    #expect(mac.state.withLock { $0.installs } == 0)
+    mac.state.withLock { $0.routerIsOld = true }
+    await harbour.bringRouterUpToDate()
+    #expect(mac.state.withLock { $0.installs } == 1)
+  }
+
+  @Test func aRouterNobodyStartedIsLeftAlone() async throws {
+    let mac = try PretendMac(routerRuns: false)
+    mac.state.withLock { $0.routerIsOld = true }
+    await Harbour(system: mac.system).bringRouterUpToDate()
+    #expect(mac.state.withLock { $0.installs } == 0)
+  }
+}
+
 /// The window's own path to the real router: registers a name, opens it, and takes it away again.
 /// `MOORINGS_LIVE=<a port that answers http> swift test --filter Live`
 @MainActor
@@ -121,8 +149,8 @@ struct Pictures {
     let view = NSHostingView(
       rootView: HarbourView(
         harbour: harbour, isAdding: state == "adding",
-        removing: state == "removing" ? "notes" : nil
-      )
+        removing: state == "removing" ? "notes" : nil, menu: {}
+        )
       .background(Color(nsColor: .windowBackgroundColor)))
     let window = NSWindow(
       contentRect: .init(origin: .zero, size: view.fittingSize), styleMask: .borderless,

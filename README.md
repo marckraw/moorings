@@ -70,7 +70,7 @@ The list of tools is one file you can read and edit:
 ## Working on it
 
 ```sh
-swift build && swift test
+swift build && swift test                                     # --disable-keychain, if a password dialog comes up
 MOORINGS_PICTURES=/some/folder swift test --filter Pictures   # draws the window's states
 MOORINGS_LIVE=8000 swift test --filter Live                   # through the real router, to a server on that port
 ```
@@ -78,6 +78,17 @@ MOORINGS_LIVE=8000 swift test --filter Live                   # through the real
 `Sources/MooringsCore` is the list, the router's configuration and its launchd agent;
 `Sources/moorings-router` takes launchd's sockets and becomes Caddy; `Sources/MooringsUI` is the
 window.
+
+### Releases
+
+Every push to `main` is checked, and when it changed the app it is released by
+`.github/workflows/release.yml`: signed with a Developer ID, notarized by Apple, and put on GitHub
+with a feed. Installed apps look at that feed every four hours, download what is new and swap
+themselves for it while their window is closed. [Sparkle](https://sparkle-project.org) does that
+part, and takes only a download signed with the release key.
+
+The version is `VERSION` and the number of commits: `0.1.42`. `scripts/set-up-releases.sh` gives
+a repository the secrets for it, once. An app you build yourself doesn't update itself.
 
 ## Others worth knowing
 

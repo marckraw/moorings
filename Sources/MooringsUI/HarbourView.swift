@@ -3,14 +3,20 @@ import MooringsCore
 import SwiftUI
 
 /// The window under the menu-bar icon.
-public struct HarbourView: View {
+public struct HarbourView<Menu: View>: View {
   @Bindable private var harbour: Harbour
+  private let menu: Menu
   @State private var isAdding: Bool
   /// The tool whose row asks whether to remove it: one at a time.
   @State private var removing: Tool.ID?
 
-  public init(harbour: Harbour, isAdding: Bool = false, removing: Tool.ID? = nil) {
+  /// `menu` holds what is about the app and not about a tool.
+  public init(
+    harbour: Harbour, isAdding: Bool = false, removing: Tool.ID? = nil,
+    @ViewBuilder menu: () -> Menu
+  ) {
     self.harbour = harbour
+    self.menu = menu()
     _isAdding = State(initialValue: isAdding)
     _removing = State(initialValue: removing)
   }
@@ -30,6 +36,8 @@ public struct HarbourView: View {
     .frame(width: 320)
     .task {
       // Only while the window is open: a closed one looks at nothing.
+      harbour.isWindowOpen = true
+      defer { harbour.isWindowOpen = false }
       while !Task.isCancelled {
         await harbour.refresh()
         try? await Task.sleep(for: .seconds(3))
@@ -89,9 +97,12 @@ public struct HarbourView: View {
         if harbour.isBusy { ProgressView().controlSize(.mini) }
         Text(summary).font(.caption).foregroundStyle(.secondary)
         Spacer()
-        Button("Quit") { NSApplication.shared.terminate(nil) }
-          .buttonStyle(.borderless).font(.caption)
-          .help("Closes this window's app. The names keep working.")
+        SwiftUI.Menu {
+          menu
+        } label: {
+          Label("More", systemImage: "ellipsis.circle")
+        }
+        .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 8)

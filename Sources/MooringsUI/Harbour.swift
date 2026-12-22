@@ -8,6 +8,7 @@ public struct HarbourSystem: Sendable {
   public var load: @Sendable () throws -> Registry
   public var save: @Sendable (Registry) throws -> Void
   public var routerIsInstalled: @Sendable () -> Bool
+  public var routerIsCurrent: @Sendable () -> Bool
   public var installRouter: @Sendable (Registry) throws -> Void
   public var applyToRouter: @Sendable (Registry) throws -> Void
   public var answers: @Sendable (Tool) -> Bool
@@ -16,6 +17,7 @@ public struct HarbourSystem: Sendable {
     load: @escaping @Sendable () throws -> Registry,
     save: @escaping @Sendable (Registry) throws -> Void,
     routerIsInstalled: @escaping @Sendable () -> Bool,
+    routerIsCurrent: @escaping @Sendable () -> Bool,
     installRouter: @escaping @Sendable (Registry) throws -> Void,
     applyToRouter: @escaping @Sendable (Registry) throws -> Void,
     answers: @escaping @Sendable (Tool) -> Bool
@@ -23,6 +25,7 @@ public struct HarbourSystem: Sendable {
     self.load = load
     self.save = save
     self.routerIsInstalled = routerIsInstalled
+    self.routerIsCurrent = routerIsCurrent
     self.installRouter = installRouter
     self.applyToRouter = applyToRouter
     self.answers = answers
@@ -33,6 +36,9 @@ public struct HarbourSystem: Sendable {
       load: { try Registry.load() },
       save: { try $0.save() },
       routerIsInstalled: { Router.isInstalled },
+      routerIsCurrent: {
+        FileManager.default.contentsEqual(atPath: router.path, andPath: Paths.router.path)
+      },
       installRouter: { try Router.install(routerProgram: router, tools: $0.tools) },
       applyToRouter: { try Router.apply($0.tools) },
       answers: { Probe.answers(on: $0.port) })
@@ -48,6 +54,8 @@ public final class Harbour {
   public private(set) var routerRuns: Bool?
   public private(set) var isBusy = false
   public var problem: String?
+  /// Whether someone is looking. An update waits until nobody is.
+  public internal(set) var isWindowOpen = false
 
   private let system: HarbourSystem
 
@@ -81,6 +89,15 @@ public final class Harbour {
 
   public func startRouter() async {
     await work { [system] in try system.installRouter(system.load()) }
+  }
+
+  /// The running router is a copy of the one inside the app. After an update of the app the copy
+  /// is an old one, so it is replaced.
+  public func bringRouterUpToDate() async {
+    let system = system
+    let isOld = await Task.detached { system.routerIsInstalled() && !system.routerIsCurrent() }
+      .value
+    if isOld { await startRouter() }
   }
 
   private func change(_ edit: @escaping @Sendable (inout Registry) throws -> Void) async -> Bool {

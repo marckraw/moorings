@@ -1,0 +1,124 @@
+name: Check and release
+
+# Every push to main is checked. When it changed the app, and the secrets are set, it is also
+# released: signed, notarized and put where the installed apps look for updates.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# One release at a time, in order: a later push waits for the one before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      # Named by its exact commit: a tag can be moved to other code, a commit can't.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: swift build --build-tests
+      - run: swift test --skip-build
+
+  release:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: macos-26
+    timeout-minutes: 45
+    # The secrets live in this environment, and only main may use it.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TEAM_ID: BBDY3ZEHGH
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0 # the version counts the commits, and the notes list them
+
+      - name: See whether there is something to release
+        id: plan
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          UPDATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          say() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "$1"; }
+          if [ -z "$CERTIFICATE" ] || [ -z "$UPDATE_KEY" ] || [ ! -f scripts/update-key.pub ]; then
+            say "Not released: scripts/set-up-releases.sh has not been run yet."; exit 0
+          fi
+          LAST="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources Package.swift Package.resolved VERSION scripts/make-app.sh; then
+            say "Not released: the app is the same as in $LAST."; exit 0
+          fi
+          VERSION="$(cat VERSION).$(git rev-list --count HEAD)"
+          git log --no-merges --format='- %s' ${LAST:+"$LAST"..HEAD} > "$RUNNER_TEMP/notes.txt"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          say "Releasing $VERSION"
+
+      - name: Take in the signing certificate
+        if: steps.plan.outputs.version
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -f pkcs12 -k "$KEYCHAIN"
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+
+      - name: Build and sign
+        if: steps.plan.outputs.version
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml
+        run: |
+          set -euo pipefail
+          SIGN_IDENTITY="Developer ID Application" UPDATE_KEY="$(cat scripts/update-key.pub)" scripts/make-app.sh
+
+      - name: Notarize
+        if: steps.plan.outputs.version
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent build/Moorings.app "$RUNNER_TEMP/to-notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/to-notarize.zip" --wait --timeout 30m \
+            --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APPLE_PASSWORD" | tee "$RUNNER_TEMP/notary.txt"
+          grep -q 'status: Accepted' "$RUNNER_TEMP/notary.txt"
+          # The ticket goes into the app, so it opens on a Mac that is offline too.
+          xcrun stapler staple build/Moorings.app
+          spctl --assess --type execute --verbose build/Moorings.app
+          ditto -c -k --keepParent build/Moorings.app build/Moorings.zip
+
+      - name: Release
+        if: steps.plan.outputs.version
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          TAG: v${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | scripts/make-feed.sh build/Moorings.zip \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Moorings.zip" \
+            "$RUNNER_TEMP/notes.txt" > build/appcast.xml
+          # Files first, then published: an app never finds a feed without its download.
+          gh release create "$TAG" build/Moorings.zip build/appcast.xml --latest \
+            --target "$GITHUB_SHA" --title "Moorings ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.txt"
+
+      - name: Remove the signing certificate
+        if: always() && steps.plan.outputs.version
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
