@@ -131,6 +131,16 @@ jobs:
           spctl --assess --type execute --verbose build/Moorings.app
           ditto -c -k --keepParent build/Moorings.app build/Moorings.zip
 
+      # An app that doesn't start can't update itself to one that does.
+      - name: See that it starts
+        if: steps.plan.outputs.version
+        run: |
+          set -euo pipefail
+          build/Moorings.app/Contents/Helpers/moorings list
+          build/Moorings.app/Contents/MacOS/MooringsApp &
+          sleep 8
+          kill -0 $! && echo "It starts, and stays." && kill $!
+
       - name: Release
         if: steps.plan.outputs.version
         env:
