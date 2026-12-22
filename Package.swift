@@ -21,6 +21,7 @@ let package = Package(
       name: "MooringsApp",
       dependencies: ["MooringsUI", .product(name: "Sparkle", package: "Sparkle")]),
     .testTarget(name: "MooringsCoreTests", dependencies: ["MooringsCore"]),
+    .testTarget(name: "MooringsCommandTests", dependencies: ["moorings"]),
     .testTarget(name: "MooringsUITests", dependencies: ["MooringsUI"]),
   ]
 )

@@ -40,8 +40,8 @@ import Testing
       return try #require((plist as? [String: Any])?["ProgramArguments"] as? [String])
     }
     let odd = try arguments(folder, command)
-    #expect(odd.suffix(2) == [folder, command])
-    #expect(try odd.dropLast(2) == arguments("/a", "b").dropLast(2))
+    #expect(odd.suffix(3) == [folder, command, Launcher.mark])
+    #expect(try odd.dropLast(3) == arguments("/a", "b").dropLast(3))
   }
 
   @Test func onlyAToolThatStartsAtLoginIsKeptAlive() throws {
@@ -114,6 +114,8 @@ import Testing
         #expect(getsockname(listening, $0, &size) == 0)
       }
     }
-    #expect(Discovery.listeningPorts(of: getpid()).contains(Int(address.sin_port.byteSwapped)))
+    let port = Int(address.sin_port.byteSwapped)
+    #expect(Discovery.listeningPorts(of: getpid()).contains(port))
+    #expect(Discovery.ports(under: getppid()).contains(port))
   }
 }

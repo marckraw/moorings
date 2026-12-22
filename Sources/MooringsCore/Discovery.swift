@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Something that listens on a port of this Mac and could have a name.
-public struct Found: Equatable, Identifiable, Sendable {
+public struct Found: Encodable, Equatable, Identifiable, Sendable {
   public var port: Int
   /// The program that listens, such as "node".
   public var program: String
@@ -66,6 +66,16 @@ public enum Discovery {
     return (path.contains(".app/Contents/Developer/") || !others.contains(where: path.hasPrefix))
       && !(path.hasPrefix(home + "/Library/") && path.contains(".app/Contents/"))
       && !silent.contains(URL(filePath: path).lastPathComponent)
+  }
+
+  /// The ports that a program and everything it started listen on.
+  static func ports(under program: pid_t) -> [Int] {
+    let ports = processes().filter { process in
+      var current = process
+      for _ in 0..<12 where current > 1 && current != program { current = parent(of: current) }
+      return current == program
+    }.flatMap(listeningPorts)
+    return Set(ports).sorted()
   }
 
   /// The launchd agent a program belongs to: its own, or that of the program that started it.

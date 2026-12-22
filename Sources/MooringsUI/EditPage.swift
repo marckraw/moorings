@@ -138,8 +138,8 @@ struct EditPage: View {
   }
 
   private func openLog() {
-    let log = Launcher.log(of: tool)
-    guard FileManager.default.fileExists(atPath: log.path) else {
+    guard let log = Launcher.logFile(of: tool), FileManager.default.fileExists(atPath: log.path)
+    else {
       harbour.problem = "It has no log yet: Moorings hasn't started it so far."
       return
     }

@@ -48,15 +48,40 @@ expect "a name, with a certificate this Mac trusts" "hello" "$(page https://web.
 expect "http leads to https" "307" "$(status http://web.localhost/)"
 expect "a name nobody registered" "404" "$(status https://other.localhost/)"
 
-"$MOORINGS" add site 5998 "$SITE" "$SERVE 5998"
+"$MOORINGS" add site 5998 --in "$SITE" --run "$SERVE 5998"
 expect "not started yet" "502" "$(status https://site.localhost/)"
 "$MOORINGS" start site
-expect "started" "200" "$(until_status https://site.localhost/ 200)"
+expect "started, and up when the command is back" "200" "$(status https://site.localhost/)"
+"$MOORINGS" restart site
+expect "started again" "200" "$(status https://site.localhost/)"
 "$MOORINGS" stop site
-expect "stopped" "502" "$(until_status https://site.localhost/ 502)"
+expect "stopped" "502" "$(status https://site.localhost/)"
+
+"$MOORINGS" add broken 5997 --in "$SITE" --run "echo no luck; exit 3"
+CODE=0; "$MOORINGS" start broken 2> "$RUNNER_TEMP/broken.txt" || CODE=$?
+expect "a tool that fails is an error" "1" "$CODE"
+expect "and its log says why" "no luck" "$(tail -1 "$RUNNER_TEMP/broken.txt")"
+"$MOORINGS" add lost 5996 --in "$SITE" --run "$SERVE 5995"
+"$MOORINGS" start lost --wait 5 2> "$RUNNER_TEMP/lost.txt" || true
+expect "on another port than it said" "It listens on 5995 instead" "$(grep -o 'It listens on 5995 instead' "$RUNNER_TEMP/lost.txt")"
+"$MOORINGS" stop lost
+"$MOORINGS" add taken 5999 --in "$SITE" --run "$SERVE 5999"
+CODE=0; "$MOORINGS" start taken || CODE=$?
+expect "a port that is taken is an error" "1" "$CODE"
+CODE=0; "$MOORINGS" ad web 5999 || CODE=$?
+expect "a typing mistake is another one" "2" "$CODE"
+expect "the list for a program" "https://web.localhost" \
+  "$("$MOORINGS" list --json | python3 -c 'import json,sys; print([t["url"] for t in json.load(sys.stdin)["tools"] if t["name"] == "web"][0])')"
+
+"$MOORINGS" path on || true # without a folder for it in the PATH it says so
+link() { ls -d ~/.local/bin/moorings /usr/local/bin/moorings /opt/homebrew/bin/moorings 2> /dev/null | head -1; }
+"$MOORINGS" skill on
+expect "the command, through its link" "running" "$("$(link)" list --json | grep -o '"router" : "running"' | cut -d'"' -f4)"
+expect "the skill" "name: moorings" "$(sed -n 2p ~/.agents/skills/moorings/SKILL.md)"
 "$MOORINGS" remove site
 expect "removed" "404" "$(status https://site.localhost/)"
 
 "$MOORINGS" uninstall
 expect "nothing listens any more" "000" "$(status https://web.localhost/)"
 expect "no key is left" "0" "$(ls "$FOLDER" | grep -c pem || true)"
+expect "and no link" "" "$(link)$(ls -d ~/.agents/skills/moorings 2> /dev/null || true)"

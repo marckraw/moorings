@@ -17,7 +17,7 @@ struct MooringsApp: App {
 
   var body: some Scene {
     MenuBarExtra("Moorings", systemImage: "sailboat") {
-      HarbourView(harbour: harbour) { AppMenu(updates: updates) }
+      HarbourView(harbour: harbour) { AppMenu(updates: updates, harbour: harbour) }
     }
     .menuBarExtraStyle(.window)
   }

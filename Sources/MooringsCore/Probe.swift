@@ -6,6 +6,13 @@ public enum Probe {
     connects4(port) || connects6(port)
   }
 
+  /// A port for a new tool: one no other tool has, and nothing answers on now. The range is one
+  /// that no common tool starts in by itself.
+  public static func freePort(besides tools: [Tool]) -> Int? {
+    let taken = Set(tools.map(\.port))
+    return (5200...5899).first { !taken.contains($0) && !answers(on: $0) }
+  }
+
   // To an address of this same Mac a connection is made or refused at once, so nothing waits here.
   private static func connects4(_ port: Int) -> Bool {
     var address = sockaddr_in()

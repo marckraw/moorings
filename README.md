@@ -36,23 +36,32 @@ its folder and its command, such as `pnpm dev`. It suggests both from the projec
 start the tool at login too. A tool that has a login agent of its own is started and stopped
 through that one, which stays as it is.
 
-There is a command line as well. Homebrew sets it up; without Homebrew it is
-`Moorings.app/Contents/Helpers/moorings`.
-
-```sh
-moorings found                      # what is running and could have a name
-moorings add my-tool 5183
-open https://my-tool.localhost
-```
-
-`moorings add my-tool 5183 ~/Projects/my-tool "pnpm dev"` adds one that `moorings start` and
-`moorings stop` work on. `moorings` by itself shows the rest.
-
 To remove it, run `moorings uninstall` first: that stops the router and takes back the trust. Then
 `brew uninstall --cask moorings`, or move the app to the Trash.
 
 In Safari, names ending in `.localhost` are reported to open from macOS 26 on. It is tested on
 macOS 27 with Chrome and Safari's engine.
+
+## In the terminal, and for coding agents
+
+Turn on “moorings” command in Terminal in the app's menu, behind the three dots. Homebrew has done
+it already.
+
+```sh
+moorings found                      # what is running and could have a name
+moorings add my-tool 5183           # a name for it
+moorings add my-site 5200 --in ~/Projects/my-site --run "pnpm dev --port 5200 --strictPort"
+moorings start my-site              # comes back when it answers, or says why it doesn't
+moorings log my-site
+```
+
+`moorings` by itself shows the rest. Everything answers in JSON with `--json`, and ends with 0 when
+it worked.
+
+Turn on Skill for coding agents in the same menu, and an agent knows all this: ask it to give your
+dashboard a name, or to keep it running. It is [one page](skills/moorings/SKILL.md), linked into
+`~/.agents/skills` and `~/.claude/skills`, which is where Claude Code, Codex and opencode look. It
+tells them to leave to you what is yours to decide, such as what starts at login.
 
 ## How it works
 
@@ -97,7 +106,7 @@ MOORINGS_LIVE=8000 swift test --filter Live                   # through the real
 ```
 
 `Sources/MooringsCore` is the list, what is running, and everything that talks to launchd;
-`Sources/MooringsUI` is the window. `router` is what listens on ports 80 and 443: some 500 lines of
+`Sources/MooringsUI` is the window, and `Sources/moorings` the command. `router` is what listens on ports 80 and 443: some 500 lines of
 Go with nothing but its standard library. On GitHub, `scripts/try-names.sh` tries all of it
 together on a Mac that is thrown away afterwards.
 

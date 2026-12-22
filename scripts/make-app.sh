@@ -27,7 +27,7 @@ PRODUCTS="$(swift build -c release --disable-keychain --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-cp images/AppIcon.icns "$APP/Contents/Resources/"
+cp -R images/AppIcon.icns skills "$APP/Contents/Resources/"
 cp "$PRODUCTS/MooringsApp" "$APP/Contents/MacOS/"
 # The command line lives beside the router, not beside the app: to macOS, "moorings" and
 # "Moorings" are the same file name.

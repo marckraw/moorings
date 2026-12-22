@@ -254,7 +254,7 @@ struct Live {
     #expect(await harbour.remove(second), "\(harbour.problem ?? "")")
     #expect(!Probe.answers(on: 5992) && !FileManager.default.fileExists(atPath: agent))
     #expect(Launcher.agents()[label] == nil)
-    try? FileManager.default.removeItem(at: Launcher.log(of: second))
+    if let log = Launcher.logFile(of: second) { try? FileManager.default.removeItem(at: log) }
   }
 
   private func wait(

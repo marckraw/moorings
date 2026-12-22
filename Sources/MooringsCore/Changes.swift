@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The three changes to the list, each carried through to launchd. The router reads the list itself.
@@ -20,9 +21,21 @@ public enum Changes {
     try Launcher.change(from: old, to: nil)
   }
 
-  private static func edit(_ change: (inout Registry) throws -> Void) throws {
-    var registry = try Registry.load()
+  /// One change at a time: the app and several agents may be at it at once, and each would write
+  /// back the list without what the others did.
+  static func edit(
+    _ file: URL = Paths.registry, _ change: (inout Registry) throws -> Void
+  ) throws {
+    let folder = file.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    // The folder is what is locked: the file itself is another one after every change.
+    let lock = open(folder.path, O_RDONLY)
+    guard lock >= 0, flock(lock, LOCK_EX) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    defer { close(lock) }
+    var registry = try Registry.load(from: file)
     try change(&registry)
-    try registry.save()
+    try registry.save(to: file)
   }
 }

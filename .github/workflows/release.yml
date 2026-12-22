@@ -80,7 +80,7 @@ jobs:
             say "Not released: scripts/set-up-releases.sh has not been run yet."; exit 0
           fi
           LAST="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
-          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources router Package.swift Package.resolved VERSION images/AppIcon.icns scripts/make-app.sh; then
+          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources router skills Package.swift Package.resolved VERSION images/AppIcon.icns scripts/make-app.sh; then
             say "Not released: the app is the same as in $LAST."; exit 0
           fi
           VERSION="$(cat VERSION).$(git rev-list --count HEAD)"
