@@ -1,51 +1,90 @@
-import Darwin
 import Foundation
+import Security
 
 public enum RouterError: LocalizedError {
-  case missing(program: String)
-  case untrustedAuthority
-  case notAnswering
+  case missing(URL)
+  case noAuthority
+  case notTrusted(OSStatus)
+  case notAnswering(String)
 
   public var errorDescription: String? {
     switch self {
-    case .missing(let program): "\(program) is not installed. Run: brew install \(program)"
-    case .untrustedAuthority:
-      "This Mac does not trust local certificates yet. Run once: mkcert -install"
-    case .notAnswering: "The router started but doesn't answer. Its log: \(Paths.log.path)"
+    case .missing(let program):
+      "The router isn't at \(program.path). Build the app and use its copy."
+    case .noAuthority: "The certificates could not be made."
+    case .notTrusted(errSecUserCanceled), .notTrusted(errAuthorizationCanceled):
+      "Without your OK, browsers would warn about every name. Nothing was changed."
+    case .notTrusted(let status):
+      "macOS didn't change its trust: \(SecCopyErrorMessageString(status, nil) as String? ?? "\(status)")"
+    case .notAnswering(let why):
+      "The router started but the names don't work. \(why) Its log: \(Paths.log.path)"
     }
   }
 }
 
 /// The part that listens on ports 80 and 443 and sends each name to its port. It is a launchd
-/// agent of your own user: no administrator, and it starts again at login.
+/// agent of your own user: no administrator, and it starts again at login. It reads the list of
+/// tools by itself, so a change of the list needs nothing from here.
 public enum Router {
+  public enum State: Equatable, Sendable {
+    case running, off
+    /// This Mac doesn't accept the names' certificates yet. It takes your password, once.
+    case untrusted
+  }
+
   private static var domain: String { "gui/\(getuid())" }
   private static var service: String { "\(domain)/\(Paths.label)" }
 
-  public static var isInstalled: Bool {
+  private static var isInstalled: Bool {
     (try? Shell.run("/bin/launchctl", "print", service)) != nil
   }
 
+  public static var state: State {
+    guard Authority.isTrusted else { return .untrusted }
+    return isInstalled ? .running : .off
+  }
+
   /// Puts the router in place, or puts a newer one in its place.
-  public static func install(routerProgram: URL, tools: [Tool]) throws {
-    try prepare(tools)
+  public static func install(_ program: URL) throws {
     let files = FileManager.default
-    try files.createDirectory(
-      at: Paths.router.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard files.isExecutableFile(atPath: program.path) else { throw RouterError.missing(program) }
+    for folder in [
+      Paths.router.deletingLastPathComponent(), Paths.agent.deletingLastPathComponent(),
+    ] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+    try Authority.prepare(with: program)
+
     try? files.removeItem(at: Paths.router)
-    try files.copyItem(at: routerProgram, to: Paths.router)
-    try files.createDirectory(
-      at: Paths.agent.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: program, to: Paths.router)
     try agent().write(to: Paths.agent, options: .atomic)
     if isInstalled { _ = try? Shell.run("/bin/launchctl", "bootout", service) }
-    try? files.removeItem(at: Paths.control)
     // launchd needs a moment to let go of the sockets before it can open them again.
     try retry(every: 0.15, times: 20) {
       try Shell.run("/bin/launchctl", "bootstrap", domain, Paths.agent.path)
     }
-    try retry(every: 0.1, times: 80) {
-      guard files.fileExists(atPath: Paths.control.path) else { throw RouterError.notAnswering }
-    }
+    try retry(every: 0.5, times: 10, check)
+  }
+
+  public static func uninstall() throws {
+    if isInstalled { try Shell.run("/bin/launchctl", "bootout", service) }
+    for file in [Paths.agent, Paths.router] { try? FileManager.default.removeItem(at: file) }
+    try Authority.remove()
+  }
+
+  /// Asks for a name as a browser would, so that everything between is tried: the name, the
+  /// port, the certificate and this Mac's trust in it.
+  private static func check() throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    var request = URLRequest(url: URL(string: "https://moorings.localhost/")!)
+    request.timeoutInterval = 3
+    nonisolated(unsafe) var problem: (any Error)?
+    let answered = DispatchSemaphore(value: 0)
+    session.dataTask(with: request) { _, _, error in
+      problem = error
+      answered.signal()
+    }.resume()
+    answered.wait()
+    if let problem { throw RouterError.notAnswering(problem.localizedDescription) }
   }
 
   private static func retry(every seconds: Double, times: Int, _ job: () throws -> Void) throws {
@@ -53,46 +92,6 @@ public enum Router {
       do { return try job() } catch { Thread.sleep(forTimeInterval: seconds) }
     }
     try job()
-  }
-
-  /// Makes the router follow the registry, without a restart: launchd makes a program that
-  /// restarts twice in ten seconds wait, and every name would hang meanwhile.
-  public static func apply(_ tools: [Tool]) throws {
-    try prepare(tools)
-    guard isInstalled else { return }
-    guard let caddy = Paths.program("caddy") else { throw RouterError.missing(program: "caddy") }
-    // --force: the names may be the same and the certificate new.
-    try Shell.run(
-      caddy.path, "reload", "--force", "--config", Paths.caddyConfig.path,
-      "--address", "unix/\(Paths.control.path)")
-  }
-
-  public static func uninstall() throws {
-    if isInstalled { try Shell.run("/bin/launchctl", "bootout", service) }
-    try? FileManager.default.removeItem(at: Paths.agent)
-  }
-
-  private static func prepare(_ tools: [Tool]) throws {
-    guard Paths.program("caddy") != nil else { throw RouterError.missing(program: "caddy") }
-    try FileManager.default.createDirectory(at: Paths.folder, withIntermediateDirectories: true)
-    try makeCertificate(for: tools)
-    try CaddyConfig.make(for: tools, certificate: Paths.certificate, key: Paths.key)
-      .write(to: Paths.caddyConfig, options: .atomic)
-  }
-
-  /// One certificate with every name on it. Browsers refuse “*.localhost”, so each is spelled out.
-  private static func makeCertificate(for tools: [Tool]) throws {
-    guard let mkcert = Paths.program("mkcert") else { throw RouterError.missing(program: "mkcert") }
-    let folder = try Shell.run(mkcert.path, "-CAROOT").trimmingCharacters(
-      in: .whitespacesAndNewlines)
-    let authority = URL(filePath: folder).appending(path: "rootCA.pem").path
-    guard (try? Shell.run("/usr/bin/security", "verify-cert", "-c", authority)) != nil else {
-      throw RouterError.untrustedAuthority
-    }
-    let names = tools.isEmpty ? ["moorings.localhost"] : tools.map(\.host)
-    try Shell.run(
-      mkcert.path,
-      ["-cert-file", Paths.certificate.path, "-key-file", Paths.key.path] + names)
   }
 
   static func agent() throws -> Data {
@@ -104,7 +103,7 @@ public enum Router {
     }
     let plist: [String: Any] = [
       "Label": Paths.label,
-      "ProgramArguments": [Paths.router.path],
+      "ProgramArguments": [Paths.router.path, Paths.folder.path],
       "RunAtLoad": true,
       "KeepAlive": true,
       "ProcessType": "Interactive",

@@ -25,8 +25,23 @@ jobs:
       - run: swift build --build-tests
       - run: swift test --skip-build
 
+  # The router, and then everything together: built, installed, trusted, opened and removed.
+  names:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: router/go.mod
+          check-latest: true # the newest fixes: this is the part that listens
+          cache: false # it has no dependencies
+      - run: go vet ./... && go test -race ./...
+        working-directory: router
+      - run: scripts/try-names.sh
+
   release:
-    needs: check
+    needs: [check, names]
     if: github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 45
@@ -41,6 +56,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0 # the version counts the commits, and the notes list them
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: router/go.mod
+          check-latest: true # the newest fixes: this is the part that listens
+          cache: false # it has no dependencies
 
       - name: See whether there is something to release
         id: plan
@@ -54,7 +74,7 @@ jobs:
             say "Not released: scripts/set-up-releases.sh has not been run yet."; exit 0
           fi
           LAST="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
-          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources Package.swift Package.resolved VERSION scripts/make-app.sh; then
+          if [ -n "$LAST" ] && git diff --quiet "$LAST" HEAD -- Sources router Package.swift Package.resolved VERSION scripts/make-app.sh; then
             say "Not released: the app is the same as in $LAST."; exit 0
           fi
           VERSION="$(cat VERSION).$(git rev-list --count HEAD)"

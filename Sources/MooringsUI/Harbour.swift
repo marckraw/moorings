@@ -26,7 +26,7 @@ public struct HarbourSystem: Sendable {
   public var remove: @Sendable (Tool.ID) throws -> Void
   public var start: @Sendable (Tool) throws -> Void
   public var stop: @Sendable (Tool) throws -> Void
-  public var routerIsInstalled: @Sendable () -> Bool
+  public var router: @Sendable () -> Router.State
   public var routerIsCurrent: @Sendable () -> Bool
   public var installRouter: @Sendable () throws -> Void
 
@@ -48,11 +48,11 @@ public struct HarbourSystem: Sendable {
       remove: { try Changes.remove($0) },
       start: { try Launcher.start($0) },
       stop: { try Launcher.stop($0) },
-      routerIsInstalled: { Router.isInstalled },
+      router: { Router.state },
       routerIsCurrent: {
         FileManager.default.contentsEqual(atPath: router.path, andPath: Paths.router.path)
       },
-      installRouter: { try Router.install(routerProgram: router, tools: Registry.load().tools) })
+      installRouter: { try Router.install(router) })
   }
 }
 
@@ -69,7 +69,7 @@ public final class Harbour {
   /// What runs on this Mac and has no name yet. Unknown until someone looked.
   public private(set) var unnamed: [Found]?
   /// Unknown until the first look, so the window never opens on a false alarm.
-  public private(set) var routerRuns: Bool?
+  public private(set) var router: Router.State?
   public private(set) var isBusy = false
   public var problem: String?
   /// Whether someone is looking. An update waits until nobody is.
@@ -101,10 +101,10 @@ public final class Harbour {
   /// Reads everything again. The list may have been changed by the command line or by hand.
   public func refresh() async {
     let system = system
-    let (registry, look, routerRuns) = await Task.detached {
+    let (registry, look, router) = await Task.detached {
       let registry = Result { try system.load() }
       let look = system.look((try? registry.get().tools) ?? [])
-      return (registry, look, system.routerIsInstalled())
+      return (registry, look, system.router())
     }.value
     switch registry {
     case .success(let registry): if tools != registry.tools { tools = registry.tools }
@@ -112,7 +112,7 @@ public final class Harbour {
       problem = "The list of tools can't be read. \(error.localizedDescription)"
     }
     if seen != look { seen = look }
-    if self.routerRuns != routerRuns { self.routerRuns = routerRuns }
+    if self.router != router { self.router = router }
     settle()
   }
 
@@ -198,7 +198,7 @@ public final class Harbour {
   /// is an old one, so it is replaced.
   public func bringRouterUpToDate() async {
     let system = system
-    let isOld = await Task.detached { system.routerIsInstalled() && !system.routerIsCurrent() }
+    let isOld = await Task.detached { system.router() == .running && !system.routerIsCurrent() }
       .value
     if isOld { await startRouter() }
   }

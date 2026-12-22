@@ -14,7 +14,7 @@ let usage = """
     moorings login <name> on|off   whether it starts at login
     moorings remove <name>
     moorings list
-    moorings uninstall             stop the router; the list of tools stays
+    moorings uninstall             stop the router and take back this Mac's trust in it
   """
 
 func main(_ arguments: [String]) throws {
@@ -23,7 +23,10 @@ func main(_ arguments: [String]) throws {
   case ("install", 0):
     let router = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
       .resolvingSymlinksInPath().deletingLastPathComponent().appending(path: "moorings-router")
-    try Router.install(routerProgram: router, tools: Registry.load().tools)
+    if Router.state == .untrusted {
+      print("This Mac has to accept the names' certificates first. macOS asks for your password.")
+    }
+    try Router.install(router)
     print("The router is running. It starts at login too.")
   case ("found", 0):
     let named = Set(try Registry.load().tools.map(\.port))
@@ -63,7 +66,7 @@ func main(_ arguments: [String]) throws {
       let state = Probe.answers(on: tool.port) ? "running" : "not running"
       print("\(tool.url)  →  localhost:\(tool.port)  \(state)")
     }
-    if !Router.isInstalled { print("The router is not running. Start it: moorings install") }
+    if Router.state != .running { print("The names don't work yet. Start them: moorings install") }
   case ("uninstall", 0):
     try Router.uninstall()
     print("The router is gone. Your list of tools is still in \(Paths.registry.path)")

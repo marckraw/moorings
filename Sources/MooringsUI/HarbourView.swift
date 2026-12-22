@@ -28,7 +28,9 @@ public struct HarbourView<Menu: View>: View {
         PageHeader(title: "Moorings") {
           Button("Add a tool", systemImage: "plus") { page = .add }.help("Add a tool")
         }
-        if harbour.routerRuns == false { RouterNotice(harbour: harbour) }
+        if let router = harbour.router, router != .running {
+          RouterNotice(harbour: harbour, router: router)
+        }
         if harbour.tools.isEmpty { empty } else { list }
       case .add:
         PageHeader(title: "Add a tool", onBack: { page = .list }) {}
@@ -206,14 +208,27 @@ struct ToolRow: View {
 
 struct RouterNotice: View {
   let harbour: Harbour
+  let router: Router.State
 
   var body: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "powerplug").foregroundStyle(.orange)
-      Text("The names don't work yet: the router isn't running.")
-        .font(.callout).fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 4)
-      Button("Start") { Task { await harbour.startRouter() } }.disabled(harbour.isBusy)
+    VStack(alignment: .leading, spacing: 8) {
+      Text(
+        router == .untrusted
+          ? "One step before the names work: this Mac has to accept their certificates. "
+            + "They are made here, and count for names ending in .localhost only."
+          : "The names don't work yet: the router isn't running."
+      )
+      .font(.callout).fixedSize(horizontal: false, vertical: true)
+      HStack {
+        if router == .untrusted {
+          Text("macOS asks for your password.").font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 4)
+        Button(router == .untrusted ? "Continue" : "Start") {
+          Task { await harbour.startRouter() }
+        }
+        .disabled(harbour.isBusy)
+      }
     }
     .padding(10)
     .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))

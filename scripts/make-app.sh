@@ -19,6 +19,9 @@ APP="build/Moorings.app"
 
 # Without the keychain: everything downloaded is public, and asking brings up a dialog.
 swift build -c release --disable-keychain
+mkdir -p build
+(cd router && CGO_ENABLED=1 GOARCH=arm64 MACOSX_DEPLOYMENT_TARGET=15.0 \
+  go build -trimpath -buildvcs=false -ldflags "-s -w" -o ../build/moorings-router .)
 PRODUCTS="$(swift build -c release --disable-keychain --show-bin-path)"
 
 rm -rf "$APP"
@@ -26,7 +29,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks
 cp "$PRODUCTS/MooringsApp" "$APP/Contents/MacOS/"
 # The command line lives beside the router, not beside the app: to macOS, "moorings" and
 # "Moorings" are the same file name.
-cp "$PRODUCTS/moorings" "$PRODUCTS/moorings-router" "$APP/Contents/Helpers/"
+cp "$PRODUCTS/moorings" build/moorings-router "$APP/Contents/Helpers/"
 cp -R "$PRODUCTS/Sparkle.framework" "$APP/Contents/Frameworks/"
 # Only sandboxed apps need these.
 rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
