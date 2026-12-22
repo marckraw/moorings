@@ -29,7 +29,6 @@ until_status() { # address, wanted
 
 FOLDER="$HOME/Library/Application Support/Moorings"
 "$(dirname "$MOORINGS")/moorings-router" authority "$FOLDER"
-sudo security authorizationdb write com.apple.trust-settings.admin allow
 sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$FOLDER/authority.pem"
 
 # A dialog nobody can answer would wait for ever: say what the screen shows, and stop.
