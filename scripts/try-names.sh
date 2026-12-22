@@ -14,7 +14,14 @@ MOORINGS="$PWD/build/Moorings.app/Contents/Helpers/moorings"
 SITE="$(mktemp -d)/a site"
 mkdir -p "$SITE"
 echo hello > "$SITE/index.html"
-SERVE="python3 -m http.server --bind 127.0.0.1"
+# Not Python's own server: that one looks up the Mac's name first, which takes half a minute there.
+SERVE="python3 $(dirname "$SITE")/serve.py"
+cat > "$(dirname "$SITE")/serve.py" <<'PYTHON'
+import http.server, socketserver, sys
+socketserver.TCPServer.allow_reuse_address = True
+address = ("127.0.0.1", int(sys.argv[1]))
+socketserver.TCPServer(address, http.server.SimpleHTTPRequestHandler).serve_forever()
+PYTHON
 
 expect() { # what, wanted, got
   [ "$2" = "$3" ] || { echo "✘ $1: wanted “$2”, got “$3”"; tail -20 ~/Library/Logs/Moorings.log ~/Library/Logs/Moorings/*.log || true; exit 1; }
