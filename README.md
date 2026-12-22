@@ -14,41 +14,42 @@ A menu-bar app and a command line over one list: see which tools are running, op
 click, start and stop them. It finds what is running already and suggests a name, so adding a
 tool is one click too.
 
-> [!NOTE]
-> Early: you build it yourself for now. What is next is in the
-> [issues](https://github.com/marckraw/moorings/issues).
+## Install
 
-## Try it
-
-To build it you need Xcode 26 or newer, and Go (`brew install go`). It runs on macOS 15 and later.
+It runs on Macs with Apple silicon, on macOS 15 and later.
 
 ```sh
-git clone https://github.com/marckraw/moorings.git && cd moorings
-./scripts/make-app.sh --install     # builds the app, puts it in ~/Applications and opens it
+brew tap marckraw/moorings https://github.com/marckraw/moorings
+brew install --cask marckraw/moorings/moorings
 ```
 
-Click the sailboat in the menu bar and press Continue. macOS asks for your password once, to
-accept the certificates the names get. Then add a tool. The names keep working when the app is
-closed, and after a restart.
+Or [download it](https://github.com/marckraw/moorings/releases/latest/download/Moorings.zip),
+unpack it and move it to Applications. Either way it is signed, notarized by Apple, and keeps
+itself up to date.
+
+Open Moorings, click the sailboat in the menu bar and press Continue. macOS asks for your
+password once, to accept the certificates the names get. Then add a tool. The names keep working
+when the app is closed, and after a restart.
 
 Point at a tool to start it, stop it, copy its address or change it. To start one, Moorings needs
 its folder and its command, such as `pnpm dev`. It suggests both from the project's files, and can
 start the tool at login too. A tool that has a login agent of its own is started and stopped
 through that one, which stays as it is.
 
-There is a command line in the app as well:
+There is a command line as well. Homebrew sets it up; without Homebrew it is
+`Moorings.app/Contents/Helpers/moorings`.
 
 ```sh
-alias moorings=~/Applications/Moorings.app/Contents/Helpers/moorings
-
 moorings found                      # what is running and could have a name
 moorings add my-tool 5183
 open https://my-tool.localhost
 ```
 
 `moorings add my-tool 5183 ~/Projects/my-tool "pnpm dev"` adds one that `moorings start` and
-`moorings stop` work on. `moorings` by itself shows the rest. `moorings uninstall` stops the router
-and takes back the trust.
+`moorings stop` work on. `moorings` by itself shows the rest.
+
+To remove it, run `moorings uninstall` first: that stops the router and takes back the trust. Then
+`brew uninstall --cask moorings`, or move the app to the Trash.
 
 In Safari, names ending in `.localhost` are reported to open from macOS 26 on. It is tested on
 macOS 27 with Chrome and Safari's engine.
@@ -85,7 +86,10 @@ The list of tools is one file you can read and edit:
 
 ## Working on it
 
+You need Xcode 26 or newer, and Go (`brew install go`).
+
 ```sh
+./scripts/make-app.sh --install                               # builds the app, puts it in ~/Applications and opens it
 swift build && swift test                                     # --disable-keychain, if a password dialog comes up
 (cd router && go test ./...)
 MOORINGS_PICTURES=/some/folder swift test --filter Pictures   # draws the window's states
