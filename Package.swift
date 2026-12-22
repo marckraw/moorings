@@ -15,7 +15,10 @@ let package = Package(
     .target(name: "MooringsCore"),
     .executableTarget(name: "moorings-router", dependencies: ["CLaunchSockets", "MooringsCore"]),
     .executableTarget(name: "moorings", dependencies: ["MooringsCore"]),
-    .executableTarget(name: "MooringsApp", dependencies: ["MooringsCore"]),
+    // The app's window is a library, so the tests can draw it.
+    .target(name: "MooringsUI", dependencies: ["MooringsCore"]),
+    .executableTarget(name: "MooringsApp", dependencies: ["MooringsUI"]),
     .testTarget(name: "MooringsCoreTests", dependencies: ["MooringsCore"]),
+    .testTarget(name: "MooringsUITests", dependencies: ["MooringsUI"]),
   ]
 )

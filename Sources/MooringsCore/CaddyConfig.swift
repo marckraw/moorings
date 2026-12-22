@@ -10,9 +10,12 @@ public enum CaddyConfig {
     // Spelled out as text: where any value will do, Swift takes `url.path` for its method.
     let files: (certificate: String, key: String) = (certificate.path, key.path)
     let config: [String: Any] = [
-      // No control port: a change is a new file and a restart, and launchd holds the sockets
-      // meanwhile, so nothing is refused.
-      "admin": ["disabled": true, "config": ["persist": false]],
+      // The control door is a file only your user can open, not a port. A change goes through it
+      // without a restart, so no name stops working for the others' sake.
+      "admin": [
+        "listen": "unix/\(Paths.control.path(percentEncoded: false))|0600",
+        "config": ["persist": false],
+      ],
       "logging": ["logs": ["default": ["level": "WARN"]]],
       "storage": [
         "module": "file_system",

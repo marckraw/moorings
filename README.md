@@ -3,9 +3,17 @@
 Names for the tools that run on your Mac. `localhost:5183` becomes `https://my-tool.localhost`,
 with a padlock, on this Mac only, and without an administrator password.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/window-dark.png">
+  <img src="images/window-light.png" width="320" alt="The Moorings window: four tools with their names, three of them running">
+</picture>
+
+A menu-bar app and a command line over one list: see which tools are running, open one with a
+click, add one by name and port.
+
 > [!NOTE]
-> Early. The router and the command line work; the menu-bar app is being built. What is next is
-> in the [issues](https://github.com/marckraw/moorings/issues).
+> Early: you build it yourself for now. What is next is in the
+> [issues](https://github.com/marckraw/moorings/issues).
 
 ## Try it
 
@@ -17,17 +25,25 @@ brew install caddy mkcert
 mkcert -install              # once: this Mac trusts its own certificates (asks for your password)
 
 git clone https://github.com/marckraw/moorings.git && cd moorings
-swift build -c release
+./scripts/make-app.sh --install     # builds the app, puts it in ~/Applications and opens it
+```
 
-.build/release/moorings add my-tool 5183
-.build/release/moorings install          # starts now and at every login
+Click the sailboat in the menu bar, press Start once, and add a tool. The names keep working
+when the app is closed, and after a restart.
+
+The same from the command line:
+
+```sh
+swift build -c release && cd .build/release
+./moorings add my-tool 5183
+./moorings install                  # starts the router, now and at every login
 open https://my-tool.localhost
 ```
 
 `moorings list` shows each name, its port and whether anything answers there. `moorings remove
 my-tool` forgets one, and `moorings uninstall` stops it all. It needs macOS 15 and Swift 6.
-Names ending in `.localhost` open in Safari from macOS 26 on; Chrome and Firefox don't depend on
-the version.
+In Safari, names ending in `.localhost` are reported to open from macOS 26 on. It is tested on
+macOS 27 with Chrome and Safari's engine.
 
 ## How it works
 
@@ -43,13 +59,25 @@ browser ── https://my-tool.localhost ──▶ launchd's sockets ──▶ r
   network at once, which would show your tools to the whole Wi-Fi. launchd can open them on this
   Mac's own addresses for an agent of your own user. So launchd opens them, and hands them to
   the router: nothing is reachable from outside, and nothing runs as root.
-- **A change.** Adding a tool writes a new configuration and restarts the router. launchd holds
-  the sockets meanwhile, so a request that comes in that moment waits and is not refused.
+- **A change.** Adding or removing a tool reloads the router in place, through a control file
+  only your user can open. Requests to the other tools carry on.
 - **Strangers.** Only registered names go anywhere. A web page that points a name of its own at
   your Mac gets a 404.
 
 The list of tools is one file you can read and edit:
 `~/Library/Application Support/Moorings/tools.json`.
+
+## Working on it
+
+```sh
+swift build && swift test
+MOORINGS_PICTURES=/some/folder swift test --filter Pictures   # draws the window's states
+MOORINGS_LIVE=8000 swift test --filter Live                   # through the real router, to a server on that port
+```
+
+`Sources/MooringsCore` is the list, the router's configuration and its launchd agent;
+`Sources/moorings-router` takes launchd's sockets and becomes Caddy; `Sources/MooringsUI` is the
+window.
 
 ## Others worth knowing
 

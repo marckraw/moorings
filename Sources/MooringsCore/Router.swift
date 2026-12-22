@@ -5,6 +5,7 @@ public enum RouterError: LocalizedError {
   case missing(program: String)
   case untrustedAuthority
   case failed(command: String, output: String)
+  case notAnswering
 
   public var errorDescription: String? {
     switch self {
@@ -12,6 +13,7 @@ public enum RouterError: LocalizedError {
     case .untrustedAuthority:
       "This Mac does not trust local certificates yet. Run once: mkcert -install"
     case .failed(let command, let output): "\(command) failed: \(output)"
+    case .notAnswering: "The router started but doesn't answer. Its log: \(Paths.log.path)"
     }
   }
 }
@@ -38,22 +40,33 @@ public enum Router {
       at: Paths.agent.deletingLastPathComponent(), withIntermediateDirectories: true)
     try agent().write(to: Paths.agent, options: .atomic)
     if isInstalled { _ = try? run("/bin/launchctl", "bootout", service) }
+    try? files.removeItem(at: Paths.control)
     // launchd needs a moment to let go of the sockets before it can open them again.
-    for attempt in 1...20 {
-      do {
-        try run("/bin/launchctl", "bootstrap", domain, Paths.agent.path)
-        return
-      } catch  where attempt < 20 {
-        usleep(150_000)
-      }
+    try retry(every: 0.15, times: 20) {
+      try run("/bin/launchctl", "bootstrap", domain, Paths.agent.path)
+    }
+    try retry(every: 0.1, times: 80) {
+      guard files.fileExists(atPath: Paths.control.path) else { throw RouterError.notAnswering }
     }
   }
 
-  /// Makes the router follow the registry. launchd keeps the sockets while it restarts, so a
-  /// request that comes meanwhile waits and is not refused.
+  private static func retry(every seconds: Double, times: Int, _ job: () throws -> Void) throws {
+    for _ in 1..<times {
+      do { return try job() } catch { Thread.sleep(forTimeInterval: seconds) }
+    }
+    try job()
+  }
+
+  /// Makes the router follow the registry, without a restart: launchd makes a program that
+  /// restarts twice in ten seconds wait, and every name would hang meanwhile.
   public static func apply(_ tools: [Tool]) throws {
     try prepare(tools)
-    if isInstalled { try run("/bin/launchctl", "kickstart", "-k", service) }
+    guard isInstalled else { return }
+    guard let caddy = Paths.program("caddy") else { throw RouterError.missing(program: "caddy") }
+    // --force: the names may be the same and the certificate new.
+    try run(
+      caddy.path, "reload", "--force", "--config", Paths.caddyConfig.path,
+      "--address", "unix/\(Paths.control.path)")
   }
 
   public static func uninstall() throws {

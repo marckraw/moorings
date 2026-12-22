@@ -8,6 +8,7 @@ public enum Paths {
   public static let folder = home.appending(path: "Library/Application Support/Moorings")
   public static let registry = folder.appending(path: "tools.json")
   public static let caddyConfig = folder.appending(path: "caddy.json")
+  public static let control = folder.appending(path: "control.sock")
   public static let certificate = folder.appending(path: "certificate.pem")
   public static let key = folder.appending(path: "certificate-key.pem")
   public static let router = folder.appending(path: "bin/moorings-router")
