@@ -5,12 +5,14 @@ public enum LauncherError: LocalizedError {
   case noWay(String)
   case noAgent(String)
   case noFolder(String)
+  case stillThere(String)
 
   public var errorDescription: String? {
     switch self {
     case .noWay(let name): "Moorings doesn't know how “\(name)” is started yet."
     case .noAgent(let label): "The login agent \(label) isn't in ~/Library/LaunchAgents any more."
     case .noFolder(let folder): "There is no folder \(folder)."
+    case .stillThere(let name): "“\(name)” was asked to stop and is still running."
     }
   }
 }
@@ -51,9 +53,17 @@ public enum Launcher {
     }
   }
 
+  /// Comes back when the tool is really gone, so that it can be started again at once. launchd
+  /// may say it is still at it; a tool that doesn't listen is ended after a few seconds.
   public static func stop(_ tool: Tool) throws {
     guard let label = label(of: tool), agents()[label] != nil else { return }
-    try Shell.run("/bin/launchctl", "bootout", "\(domain)/\(label)")
+    let asked = Result { try Shell.run("/bin/launchctl", "bootout", "\(domain)/\(label)") }
+    for _ in 0..<125 {
+      if agents()[label] == nil { return }
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    _ = try asked.get()
+    throw LauncherError.stillThere(tool.name)
   }
 
   /// Makes launchd follow a change of a tool: a new command, another name, at login or not. One
@@ -123,6 +133,7 @@ public enum Launcher {
       // At login it is a service, and comes back when it falls over. Otherwise it is something
       // you started, and when it ends it has ended.
       "KeepAlive": atLogin ? ["SuccessfulExit": false] : false,
+      "ExitTimeOut": 5,
       "StandardOutPath": log.path(percentEncoded: false),
       "StandardErrorPath": log.path(percentEncoded: false),
     ]

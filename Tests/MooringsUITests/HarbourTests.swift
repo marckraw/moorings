@@ -230,6 +230,43 @@ struct Live {
     #expect(harbour.tools == before && harbour.problem == nil)
   }
 
+  /// A tool Moorings starts itself, changed while it runs: it goes on as it is described now.
+  @Test func aRunningToolFollowsItsChanges() async throws {
+    let folder = FileManager.default.temporaryDirectory.path
+    func tool(_ port: Int, atLogin: Bool) throws -> Tool {
+      try Tool(
+        name: "moorings-check-start", port: port,
+        start: .command(
+          "python3 -I -m http.server \(port) --bind 127.0.0.1", folder: folder, atLogin: atLogin))
+    }
+    let harbour = Harbour(system: .live(router: URL(filePath: "/dev/null")))
+    let first = try tool(5993, atLogin: false)
+    #expect(await harbour.add(first), "\(harbour.problem ?? "")")
+    await harbour.start(first)
+    try await wait(for: .running, first, in: harbour)
+    let second = try tool(5992, atLogin: true)
+    #expect(await harbour.replace(first, with: second), "\(harbour.problem ?? "")")
+    try await wait(for: .running, second, in: harbour)
+    #expect(!Probe.answers(on: 5993))
+    let label = try #require(Launcher.label(of: second))
+    let agent = Paths.loginAgents.appending(path: "\(label).plist").path
+    #expect(FileManager.default.fileExists(atPath: agent))
+    #expect(await harbour.remove(second), "\(harbour.problem ?? "")")
+    #expect(!Probe.answers(on: 5992) && !FileManager.default.fileExists(atPath: agent))
+    #expect(Launcher.agents()[label] == nil)
+    try? FileManager.default.removeItem(at: Launcher.log(of: second))
+  }
+
+  private func wait(
+    for goal: Harbour.Condition, _ tool: Tool, in harbour: Harbour
+  ) async throws {
+    for _ in 0..<75 where harbour.condition(of: tool) != goal {
+      try await Task.sleep(for: .milliseconds(200))
+      await harbour.refresh()
+    }
+    #expect(harbour.condition(of: tool) == goal, "\(harbour.problem ?? "")")
+  }
+
   /// A tool that has a login agent already: found with it, stopped and started through it, and
   /// the agent is still there after the name is gone.
   @Test func anAgentOfItsOwnIsUsedAndLeftInPlace() async throws {
@@ -273,12 +310,7 @@ struct Live {
     #expect(harbour.canStop(tool))
     for isStopping in [true, false] {
       if isStopping { await harbour.stop(tool) } else { await harbour.start(tool) }
-      let goal: Harbour.Condition = isStopping ? .off : .running
-      for _ in 0..<40 where harbour.condition(of: tool) != goal {
-        try await Task.sleep(for: .milliseconds(200))
-        await harbour.refresh()
-      }
-      #expect(harbour.condition(of: tool) == goal, "\(harbour.problem ?? "")")
+      try await wait(for: isStopping ? .off : .running, tool, in: harbour)
     }
     await harbour.remove(tool)
     #expect(harbour.problem == nil && FileManager.default.fileExists(atPath: agent.path))
