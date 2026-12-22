@@ -41,20 +41,31 @@ private struct LinkToggle: View {
   let harbour: Harbour
   let isOn: @Sendable () -> Bool
   let change: @Sendable (Bool) throws -> Void
-  @State private var shown: Bool?
+  // Not a Binding with a get and a set: Swift 6.3 crashes on that here.
+  @State private var shown: Bool
 
-  var body: some View {
-    Toggle(title, isOn: Binding(get: { shown ?? isOn() }, set: set))
-      .onAppear { shown = isOn() }
+  init(
+    title: String, harbour: Harbour, isOn: @escaping @Sendable () -> Bool,
+    change: @escaping @Sendable (Bool) throws -> Void
+  ) {
+    self.title = title
+    self.harbour = harbour
+    self.isOn = isOn
+    self.change = change
+    _shown = State(initialValue: isOn())
   }
 
-  private func set(_ wanted: Bool) {
-    shown = wanted
-    Task {
-      do { try await Task.detached { try change(wanted) }.value } catch {
-        harbour.problem = error.localizedDescription
+  var body: some View {
+    Toggle(title, isOn: $shown)
+      .onAppear { shown = isOn() }
+      .onChange(of: shown) { _, wanted in
+        guard wanted != isOn() else { return }
+        Task {
+          do { try await Task.detached { try change(wanted) }.value } catch {
+            harbour.problem = error.localizedDescription
+          }
+          shown = isOn()
+        }
       }
-      shown = isOn()
-    }
   }
 }
